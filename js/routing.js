@@ -15,7 +15,7 @@ export class RouteError extends Error {
 export function classifyWay(wayTags) {
   const tags = Object.fromEntries(wayTags.split(' ').map((pair) => pair.split('=')));
   const highway = (tags.highway ?? '').replace(/_link$/, '');
-  const crossing = tags.footway === 'crossing';
+  const crossing = tags.footway === 'crossing' || tags.cycleway === 'crossing';
   if (ROADS.has(highway)) return { kind: 'road', crossing };
   if (CONNECTORS.has(highway)) return { kind: 'service', crossing };
   if (highway === 'steps') return { kind: 'steps', crossing };
@@ -57,7 +57,13 @@ export function breakdown({ parts }) {
   return { shares: Object.fromEntries(KINDS.map((k) => [k, total ? metres[k] / total : 0])), crossings };
 }
 
-export function createRouter({ fetch, loadProfile }) {
+// brouter.de drops requests when all its threads are taken, and answers 500 for a profile it no longer has.
+const failureOf = (text) => {
+  if (/watchdog/.test(text)) return 'busy';
+  return /island|not mapped|no track found/i.test(text) ? 'noRoute' : 'server';
+};
+
+export function createRouter({ fetch, loadProfile, retryDelayMs = 2000 }) {
   const profileIds = new Map();
 
   async function request(url, options) {
@@ -79,7 +85,7 @@ export function createRouter({ fetch, loadProfile }) {
     profileIds.set(mode, profileid);
   }
 
-  async function route(waypoints, mode, { signal, retry = true } = {}) {
+  async function route(waypoints, mode, { signal, retries = 3 } = {}) {
     if (!profileIds.has(mode)) await upload(mode, signal);
     const query = new URLSearchParams({
       lonlats: waypoints.map(([lon, lat]) => `${lon.toFixed(6)},${lat.toFixed(6)}`).join('|'),
@@ -89,11 +95,11 @@ export function createRouter({ fetch, loadProfile }) {
     });
     const { ok, text } = await request(`${SERVER}?${query}`, { signal });
     if (ok) return parseRoute(JSON.parse(text));
-    if (retry && /profile/i.test(text)) {
-      profileIds.delete(mode);
-      return route(waypoints, mode, { signal, retry: false });
-    }
-    throw new RouteError(/island|not mapped|no track found/i.test(text) ? 'noRoute' : 'server', text);
+    const code = failureOf(text);
+    if (code === 'noRoute' || retries === 0) throw new RouteError(code, text);
+    if (code === 'server') profileIds.delete(mode);
+    await new Promise((done) => setTimeout(done, retryDelayMs));
+    return route(waypoints, mode, { signal, retries: retries - 1 });
   }
 
   return { route };

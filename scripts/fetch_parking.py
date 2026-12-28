@@ -20,8 +20,8 @@ KM_PER_DEG = 111.195
 PROBE = (1.3329, 103.8480)  # Toa Payoh, dense with racks in every direction
 RADII_KM = (5, 3, 2, 1, 0.5)
 PAGE = 500
-PAUSE_S = 0.2
-MIN_SPOTS = 1000
+PAUSE_S = 0.05
+MIN_SPOTS = 300  # the data.gov.sg file has about 400
 FIELDS = ["lat", "lon", "name", "type", "racks", "sheltered"]
 
 
@@ -40,7 +40,7 @@ def km_between(lat1, lon1, lat2, lon2):
 def http_get(url, headers=None, attempts=4):
     for attempt in range(attempts):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}), timeout=60) as r:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "cycling-planner", **(headers or {})}), timeout=60) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
             if e.code != 429 and e.code < 500 or attempt == attempts - 1:
@@ -77,7 +77,7 @@ def usable_radius(get):
 
 
 def row(lat, lon, name, kind, racks, sheltered):
-    return [round(float(lat), 6), round(float(lon), 6), name.strip(), kind.strip(), int(float(racks or 0)), sheltered == "Y"]
+    return [round(float(lat), 6), round(float(lon), 6), name.strip(), kind.strip(), int(float(racks or 0)), sheltered in ("Y", "Yes")]
 
 
 def dedupe(rows):
@@ -92,12 +92,16 @@ def from_datamall(key):
 
     dist = usable_radius(get)
     centres = grid(dist)
-    print(f"DataMall: radius {dist} km, {len(centres)} grid points")
-    return [
-        row(r["Latitude"], r["Longitude"], r["Description"], r["RackType"], r["RackCount"], r["ShelterIndicator"])
-        for lat, lon in centres
-        for r in datamall_spots(lat, lon, dist, get)
-    ]
+    print(f"DataMall: radius {dist} km, {len(centres)} grid points", flush=True)
+    rows = []
+    for i, (lat, lon) in enumerate(centres, 1):
+        rows += [
+            row(r["Latitude"], r["Longitude"], r["Description"], r["RackType"], r["RackCount"], r["ShelterIndicator"])
+            for r in datamall_spots(lat, lon, dist, get)
+        ]
+        if i % 200 == 0:
+            print(f"{i}/{len(centres)} grid points, {len(rows)} records", flush=True)
+    return rows
 
 
 def parse_static(geojson):

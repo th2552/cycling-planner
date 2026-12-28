@@ -142,3 +142,12 @@ Google Maps link export, via points, speed caps/legal-limit warnings, live bike 
 - NEA 2-hour forecast: https://data.gov.sg/datasets/d_91ffc58263cff535910c16a4166ccbc3/view
 - BRouter: https://wiki.openstreetmap.org/wiki/BRouter
 - Cloudflare Workers limits: https://developers.cloudflare.com/workers/platform/limits
+
+## Implementation notes
+Checked on 2026-12-28.
+- brouter.de accepts custom profiles from any origin (`Access-Control-Allow-Origin: *`), so no relay is needed. It answers 500 for a profile it no longer has, and the app then uploads it again.
+- OneMap search answers 401 without a token. Place search uses a local LTA station list and Photon instead.
+- The NEA forecast works at `https://api-open.data.gov.sg/v2/real-time/api/two-hr-forecast` without a key and allows any origin.
+- When no parking lies in the second half of the interval, the next spot after it is used and flagged, however far it is.
+- The straight-line detour to a spot counts towards the gap. Final warnings use the re-routed distances.
+- The PCN overlay (§8, optional) is not built.

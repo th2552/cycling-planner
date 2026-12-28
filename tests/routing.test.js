@@ -27,6 +27,7 @@ test('the breakdown adds up to the router length and counts separate crossings',
     { end: 2, distance: 40, tags: 'highway=footway footway=crossing' },
     { end: 3, distance: 60, tags: 'highway=residential' },
   ]));
+  assert.equal(classifyWay('highway=cycleway cycleway=crossing').crossing, true);
   assert.equal(route.length, 200);
   assert.deepEqual(route.coords[0], [103.8, 1.3]);
   assert.deepEqual(breakdown(route), { shares: { cycle: 0.5, foot: 0.2, service: 0, road: 0.3, steps: 0 }, crossings: 1 });
@@ -50,7 +51,7 @@ function server({ expireOnce = false } = {}) {
     }
     const query = new URL(url).searchParams;
     calls.routes.push(query);
-    if (expireOnce && calls.routes.length === 1) return jsonReply('profile custom_1 does not exist', 400);
+    if (expireOnce && calls.routes.length === 1) return jsonReply('', 500);
     return jsonReply(brouterResponse(points, [{ end: 3, distance: 300, tags: 'highway=cycleway' }]));
   };
   return { fetch, calls };
@@ -69,14 +70,25 @@ test('the custom profile is uploaded once and every waypoint is sent in order', 
 
 test('a profile the server has forgotten is uploaded again', async () => {
   const { fetch, calls } = server({ expireOnce: true });
-  const route = await createRouter({ fetch, ...profiles }).route([[103.8, 1.3], [103.81, 1.31]], 'b');
+  const route = await createRouter({ fetch, ...profiles, retryDelayMs: 0 }).route([[103.8, 1.3], [103.81, 1.31]], 'b');
   assert.equal(route.length, 300);
   assert.equal(calls.uploads.length, 2);
   assert.equal(calls.routes[1].get('profile'), 'custom_2');
 });
 
+test('a request the busy server dropped is sent again with the same profile', async () => {
+  let asked = 0;
+  const { fetch, calls } = server();
+  const busyOnce = (url, options) => (!options.method && asked++ === 0
+    ? jsonReply('operation killed by thread-priority-watchdog after 0 seconds', 400) : fetch(url, options));
+  const route = await createRouter({ fetch: busyOnce, ...profiles, retryDelayMs: 0 }).route([[103.8, 1.3], [103.81, 1.31]], 'a');
+  assert.equal(route.length, 300);
+  assert.equal(calls.uploads.length, 1);
+});
+
 test('router failures are told apart', async () => {
   const failing = (reply) => createRouter({
+    retryDelayMs: 0,
     ...profiles,
     fetch: async (url, o) => (o?.method === 'POST' ? jsonReply({ profileid: 'custom_1' }) : reply()),
   }).route([[103.8, 1.3], [103.81, 1.31]], 'c');
@@ -85,6 +97,7 @@ test('router failures are told apart', async () => {
   await assert.rejects(failing(() => jsonReply('to-position not mapped in existing datafile', 400)), code('noRoute'));
   await assert.rejects(failing(() => { throw new TypeError('failed to fetch'); }), code('offline'));
   await assert.rejects(failing(() => jsonReply('oops', 500)), code('server'));
+  await assert.rejects(failing(() => jsonReply('killed by thread-priority-watchdog', 400)), code('busy'));
 });
 
 test('an abort is passed through, not reported as a network problem', async () => {

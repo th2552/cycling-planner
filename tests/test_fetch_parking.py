@@ -86,7 +86,7 @@ class SaveTest(unittest.TestCase):
 
 class StaticTest(unittest.TestCase):
     def test_reads_the_attribute_table(self):
-        html = "<table><tr><th>SHLTR_IND</th> <td>Y</td></tr><tr><th>TYP_CD</th> <td>Yellow Box</td></tr><tr><th>RACK_CNT</th> <td>12</td></tr></table>"
+        html = "<table><tr><th>SHLTR_IND</th> <td>Yes</td></tr><tr><th>TYP_CD</th> <td>Yellow Box</td></tr><tr><th>RACK_CNT</th> <td>12</td></tr></table>"
         feature = {"geometry": {"coordinates": [103.8, 1.3, 0]}, "properties": {"Name": "kml_1", "Description": html}}
         self.assertEqual(fp.parse_static({"features": [feature]}), [[1.3, 103.8, "Bicycle parking", "Yellow Box", 12, True]])
 

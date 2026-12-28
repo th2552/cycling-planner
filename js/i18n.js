@@ -21,6 +21,7 @@ const TEXT = {
     needPlaces: 'Choose a start and an end first.', badSettings: 'Check the highlighted settings.', geoFailed: 'Your location is unavailable. Allow location access, or search instead.',
     noRoute: 'No route found for this mode. Try another mode, or move the start or end closer to a path.',
     offline: 'The route server cannot be reached. Check your connection and try again.', server: 'The route server returned an error. Try again in a minute.',
+    busy: 'The route server is busy. Try again in a moment.',
     parkingFailed: 'Parking data did not load. Reload the page and try again.', parkingInfo: 'Parking: {source}, {updated}', hours: '{h} h {m} min', minutes: '{m} min', language: '中文',
   },
   zh: {
@@ -45,6 +46,7 @@ const TEXT = {
     needPlaces: '请先选择起点和终点。', badSettings: '请检查标红的设置。', geoFailed: '无法获取当前位置。请允许定位，或改用搜索。',
     noRoute: '此模式下没有找到路线。请换一种模式，或把起点、终点移近道路。',
     offline: '无法连接路线服务器。请检查网络后重试。', server: '路线服务器返回错误，请稍后再试。',
+    busy: '路线服务器繁忙，请稍后再试。',
     parkingFailed: '停车点数据加载失败，请刷新页面重试。', parkingInfo: '停车点数据：{source}，{updated}', hours: '{h} 小时 {m} 分', minutes: '{m} 分钟', language: 'EN',
   },
 };

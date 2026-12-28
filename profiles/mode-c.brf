@@ -19,7 +19,7 @@ assign iscyclepath = or highway=cycleway or bicycle=designated route_bicycle_lcn
 assign isroad = highway=trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential
 assign isfootway = highway=footway|path|pedestrian|track|bridleway
 assign isconnector = highway=service|living_street
-assign iscrossing = footway=crossing
+assign iscrossing = or footway=crossing cycleway=crossing
 
 assign turncost = 0
 assign initialclassifier = if iscrossing then 2 else 1

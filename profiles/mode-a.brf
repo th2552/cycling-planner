@@ -20,7 +20,7 @@ assign isroad = highway=trunk|trunk_link|primary|primary_link|secondary|secondar
 assign isfootway = highway=footway|path|pedestrian|track|bridleway
 assign isconnector = highway=service|living_street
 assign wrongway = if oneway:bicycle=no then false else if reversedirection=yes then or oneway=yes|true|1 junction=roundabout else oneway=-1
-assign iscrossing = footway=crossing
+assign iscrossing = or footway=crossing cycleway=crossing
 
 assign turncost = 0
 assign initialclassifier = if iscrossing then 2 else 1

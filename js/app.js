@@ -5,7 +5,7 @@ import { createRouter, KINDS } from './routing.js';
 import { loadParking } from './parking.js';
 import { planRide } from './planner.js';
 import { fetchForecast, rainOnRoute } from './weather.js';
-import { searchPlaces } from './geocode.js';
+import { matchStations, searchPlaces } from './geocode.js';
 import { fileName, toGpx, toKml } from './export.js';
 import { clock, day, fromInput } from './time.js';
 
@@ -49,6 +49,7 @@ const inputs = { start: $('#start'), end: $('#end') };
 const router = createRouter({ fetch: get, loadProfile: async (mode) => (await get(`profiles/mode-${mode}.brf`)).text() });
 const parking = loadParking(get);
 parking.catch(() => {});
+const stations = get('data/stations.json').then((response) => response.json()).catch(() => []);
 
 // Map
 
@@ -56,7 +57,7 @@ const map = L.map('map', { zoomControl: false }).fitBounds(SINGAPORE);
 L.control.zoom({ position: 'topright' }).addTo(map);
 L.tileLayer('https://www.onemap.gov.sg/maps/tiles/Default/{z}/{x}/{y}.png', {
   minZoom: 11, maxZoom: 19, detectRetina: true,
-  attribution: '<img src="https://www.onemap.gov.sg/web-assets/images/logo/om_logo.png" alt=""/> <a href="https://www.onemap.gov.sg/" target="_blank" rel="noopener">OneMap</a> &copy; contributors | <a href="https://www.sla.gov.sg/" target="_blank" rel="noopener">Singapore Land Authority</a> | Routes: BRouter, &copy; OpenStreetMap contributors',
+  attribution: '<img src="https://www.onemap.gov.sg/web-assets/images/logo/om_logo.png" alt=""/> <a href="https://www.onemap.gov.sg/" target="_blank" rel="noopener">OneMap</a> &copy; contributors | <a href="https://www.sla.gov.sg/" target="_blank" rel="noopener">Singapore Land Authority</a> | Routes: BRouter, search: Photon, &copy; OpenStreetMap contributors',
 }).addTo(map);
 const routeLayer = L.layerGroup().addTo(map);
 const placeLayer = L.layerGroup().addTo(map);
@@ -80,7 +81,7 @@ function drawPlan(plan) {
   plan.stops.forEach((stop, i) => {
     L.marker([stop.spot.lat, stop.spot.lon], { icon: pin(i + 1), title: stop.spot.name }).addTo(routeLayer);
   });
-  map.fitBounds(L.latLngBounds(line), { padding: [30, 30] });
+  map.fitBounds(L.latLngBounds(line), { paddingTopLeft: [30, 30], paddingBottomRight: [30, 60] });
 }
 
 // Places
@@ -90,7 +91,7 @@ function setPlace(which, place) {
   inputs[which].value = place?.name ?? '';
   drawPlaces();
   const chosen = Object.values(state.places).filter(Boolean);
-  if (chosen.length === 2) map.fitBounds(chosen.map((p) => [p.lat, p.lon]), { padding: [40, 40] });
+  if (chosen.length === 2) map.fitBounds(chosen.map((p) => [p.lat, p.lon]), { paddingTopLeft: [30, 30], paddingBottomRight: [30, 60] });
   else if (place) map.setView([place.lat, place.lon], 16);
 }
 
@@ -137,26 +138,29 @@ function setUpSearch(which) {
     input.removeAttribute('aria-activedescendant');
   };
   const show = (...items) => {
+    active = -1;
     list.replaceChildren(...items);
     list.hidden = false;
     input.setAttribute('aria-expanded', 'true');
   };
+  const option = (place, i) => {
+    const item = el('li', { id: `${which}-${i}` }, place.name, el('small', { textContent: place.address }));
+    item.setAttribute('role', 'option');
+    item.addEventListener('mousedown', (event) => event.preventDefault());
+    item.addEventListener('click', () => { close(); setPlace(which, place); });
+    return item;
+  };
   const search = async (text) => {
     abort = new AbortController();
     const { signal } = abort;
+    const local = matchStations(await stations, text);
+    if (signal.aborted) return;
+    if (local.length > 0) show(...local.map(option));
     try {
-      const places = await searchPlaces(text, get, signal);
-      if (signal.aborted) return;
-      show(...places.map((place, i) => {
-        const item = el('li', { id: `${which}-${i}` }, place.name, el('small', { textContent: place.address }));
-        item.setAttribute('role', 'option');
-        item.addEventListener('mousedown', (event) => event.preventDefault());
-        item.addEventListener('click', () => { close(); setPlace(which, place); });
-        return item;
-      }));
-      if (places.length === 0) show(el('li', { textContent: t('noResults') }));
+      const places = [...local, ...await searchPlaces(text, get, signal)];
+      if (!signal.aborted) show(...(places.length > 0 ? places.map(option) : [el('li', { textContent: t('noResults') })]));
     } catch {
-      if (!signal.aborted) show(el('li', { textContent: t('searchFailed') }));
+      if (!signal.aborted && local.length === 0) show(el('li', { textContent: t('searchFailed') }));
     }
   };
 

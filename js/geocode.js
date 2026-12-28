@@ -1,11 +1,29 @@
-const SEARCH_URL = 'https://www.onemap.gov.sg/api/common/elastic/search';
+const SEARCH_URL = 'https://photon.komoot.io/api/';
+const SINGAPORE = '103.59,1.15,104.1,1.48';
+const GENERIC = new Set(['mrt', 'lrt', 'station']);
+
+const words = (text) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+export function matchStations(stations, text) {
+  const wanted = words(text);
+  if (wanted.every((w) => GENERIC.has(w))) return [];
+  return stations
+    .filter(([name]) => wanted.every((w) => words(name).some((part) => part.startsWith(w))))
+    .map(([name, lat, lon]) => ({ name, address: '', lat, lon }));
+}
 
 export async function searchPlaces(text, fetch, signal) {
-  const query = new URLSearchParams({ searchVal: text, returnGeom: 'Y', getAddrDetails: 'Y', pageNum: '1' });
-  const response = await fetch(`${SEARCH_URL}?${query}`, { signal });
+  const url = `${SEARCH_URL}?${new URLSearchParams({ q: text, bbox: SINGAPORE, limit: '6' })}`;
+  const attempt = () => fetch(url, { signal });
+  const response = await attempt().catch((error) => {
+    if (signal?.aborted) throw error;
+    return attempt();
+  });
   if (!response.ok) throw new Error(`search ${response.status}`);
-  const { results } = await response.json();
-  return results.map((r) => ({
-    name: r.SEARCHVAL, address: r.ADDRESS, lat: Number(r.LATITUDE), lon: Number(r.LONGITUDE),
-  }));
+  const { features } = await response.json();
+  return features.map(({ properties: p, geometry }) => {
+    const street = [p.housenumber, p.street].filter(Boolean).join(' ');
+    const [lon, lat] = geometry.coordinates;
+    return { name: p.name ?? street, address: [street, p.postcode].filter(Boolean).join(' '), lat, lon };
+  });
 }
