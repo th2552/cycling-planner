@@ -27,6 +27,7 @@ test('address search is limited to Singapore and builds readable places', async 
     return jsonReply({ features: [
       feature({ name: '321 Clementi', housenumber: '321', street: 'Clementi Avenue 5', postcode: '129905' }),
       feature({ housenumber: '10', street: 'Dover Road' }),
+      feature({ name: 'Nusa Sentral', countrycode: 'MY' }),
     ] });
   });
   assert.equal(query.get('q'), '321 clementi');

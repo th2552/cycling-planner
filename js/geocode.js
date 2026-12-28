@@ -21,7 +21,8 @@ export async function searchPlaces(text, fetch, signal) {
   });
   if (!response.ok) throw new Error(`search ${response.status}`);
   const { features } = await response.json();
-  return features.map(({ properties: p, geometry }) => {
+  // The box around Singapore also holds part of Johor.
+  return features.filter((f) => f.properties.countrycode !== 'MY').map(({ properties: p, geometry }) => {
     const street = [p.housenumber, p.street].filter(Boolean).join(' ');
     const [lon, lat] = geometry.coordinates;
     return { name: p.name ?? street, address: [street, p.postcode].filter(Boolean).join(' '), lat, lon };
