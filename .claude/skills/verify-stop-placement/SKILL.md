@@ -42,6 +42,6 @@ Not covered: `findCandidates`, `locateStops`, `buildSchedule`, the re-routed dis
 
 | Check | Covers | Confirmed at |
 | --- | --- | --- |
-| `tests/exhaustive-stops.js` | `placeStops`, `better` in `js/stops.js` | SYNC_COMMIT |
+| `tests/exhaustive-stops.js` | `placeStops`, `better` in `js/stops.js` | `1ae57aa` |
 
 After a change to the covered functions, move the commit forward only once you have confirmed that the properties still describe the code.
