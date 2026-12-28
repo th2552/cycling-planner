@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cycling Planner</title>
+<meta name="description" content="Plan bike routes in Singapore with parking stops along the way.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230a7d4b'/><path d='M8 23c0-9 16-5 16-14' stroke='white' stroke-width='4' fill='none' stroke-linecap='round'/></svg>">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="css/style.css">
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<div id="map"></div>
+<div id="pick-hint" hidden><span></span><button type="button" data-t="cancel"></button></div>
+<main>
+  <header>
+    <div><h1 data-t="title"></h1><p data-t="tagline"></p></div>
+    <button type="button" id="language" data-t="language"></button>
+  </header>
+
+  <form id="form" novalidate>
+    <div class="places">
+      <div class="place" data-which="start">
+        <label for="start" data-t="start"></label>
+        <input id="start" type="search" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="start-list" data-placeholder="searchPlaceholder">
+        <button type="button" class="icon" data-act="locate" data-label="locate"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+        <button type="button" class="icon" data-act="pick" data-label="pick"><svg viewBox="0 0 24 24"><path d="M12 21s7-6.5 7-12a7 7 0 0 0-14 0c0 5.5 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/></svg></button>
+        <ul id="start-list" role="listbox" hidden></ul>
+      </div>
+      <div class="place" data-which="end">
+        <label for="end" data-t="end"></label>
+        <input id="end" type="search" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="end-list" data-placeholder="searchPlaceholder">
+        <button type="button" class="icon" data-act="locate" data-label="locate"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+        <button type="button" class="icon" data-act="pick" data-label="pick"><svg viewBox="0 0 24 24"><path d="M12 21s7-6.5 7-12a7 7 0 0 0-14 0c0 5.5 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/></svg></button>
+        <ul id="end-list" role="listbox" hidden></ul>
+      </div>
+      <button type="button" class="icon" id="swap" data-label="swap"><svg viewBox="0 0 24 24"><path d="M8 4v15M4 15l4 4 4-4M16 20V5M12 9l4-4 4 4"/></svg></button>
+    </div>
+
+    <fieldset class="modes">
+      <legend data-t="mode"></legend>
+      <label><input type="radio" name="mode" value="a"><span data-t="modeA"></span></label>
+      <label><input type="radio" name="mode" value="b"><span data-t="modeB"></span></label>
+      <label><input type="radio" name="mode" value="c"><span data-t="modeC"></span></label>
+    </fieldset>
+
+    <details>
+      <summary><span data-t="options"></span><small id="settings-summary"></small></summary>
+      <div class="grid">
+        <label><span data-t="speed"></span><input type="number" inputmode="decimal" step="any" name="speedKmh"></label>
+        <label><span data-t="interval"></span><input type="number" inputmode="numeric" step="any" name="intervalMin"></label>
+        <label><span data-t="detour"></span><input type="number" inputmode="numeric" step="any" name="maxDetourM"></label>
+        <label><span data-t="break"></span><input type="number" inputmode="numeric" step="any" name="breakMin"></label>
+        <label class="wide"><span data-t="departure"></span><span class="row"><input type="datetime-local" name="departure"><button type="button" id="now" data-t="now"></button></span></label>
+      </div>
+    </details>
+
+    <button type="submit" id="plan" data-t="plan"></button>
+    <p id="error" role="alert" hidden></p>
+  </form>
+
+  <section id="result" aria-live="polite" hidden></section>
+  <footer id="parking-info"></footer>
+</main>
+</body>
+</html>

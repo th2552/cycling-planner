@@ -1,0 +1,45 @@
+name: Test and deploy
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  # A push made by the refresh workflow does not start other workflows, so its new data is picked up here.
+  workflow_run:
+    workflows: [Refresh parking data]
+    types: [completed]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: npm test
+      - run: npm run verify:stops -- --mutants
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+      contents: read
+    concurrency: pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+      - name: Collect the site files
+        run: |
+          mkdir _site
+          cp -r index.html css js profiles data vendor _site/
+          git rev-parse HEAD > _site/version.txt
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

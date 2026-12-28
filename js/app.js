@@ -1,0 +1,428 @@
+import * as L from '../vendor/leaflet/leaflet.js';
+import { translator } from './i18n.js';
+import { LIMITS, loadSettings, saveSettings } from './settings.js';
+import { createRouter, KINDS } from './routing.js';
+import { loadParking } from './parking.js';
+import { planRide } from './planner.js';
+import { fetchForecast, rainOnRoute } from './weather.js';
+import { searchPlaces } from './geocode.js';
+import { fileName, toGpx, toKml } from './export.js';
+import { clock, day, fromInput } from './time.js';
+
+const SINGAPORE = [[1.2, 103.6], [1.48, 104.05]];
+const SEARCH_DELAY_MS = 300;
+const COLOURS = { cycle: '#0a7d4b', foot: '#e0a100', service: '#7b6fd0', road: '#d2452f', steps: '#7a3b1d' };
+
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+const el = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+};
+const get = (url, options) => fetch(url, options);
+
+// Reading `localStorage` can itself throw, so it happens inside the calls that settings.js guards.
+const storage = {
+  getItem: (key) => localStorage.getItem(key),
+  setItem: (key, value) => localStorage.setItem(key, value),
+};
+const readLanguage = () => {
+  try {
+    return storage.getItem('cycling-planner-language');
+  } catch {
+    return null;
+  }
+};
+
+const state = {
+  language: readLanguage() ?? (navigator.language.startsWith('zh') ? 'zh' : 'en'),
+  places: { start: null, end: null },
+  departure: null, // null means "now", read when the user presses Plan
+  picking: null,
+  view: { status: 'idle' }, // idle | planning {abort} | failed {code} | ready {plan, rain, editing}
+};
+let t = translator(state.language);
+
+const form = $('#form');
+const inputs = { start: $('#start'), end: $('#end') };
+const router = createRouter({ fetch: get, loadProfile: async (mode) => (await get(`profiles/mode-${mode}.brf`)).text() });
+const parking = loadParking(get);
+parking.catch(() => {});
+
+// Map
+
+const map = L.map('map', { zoomControl: false }).fitBounds(SINGAPORE);
+L.control.zoom({ position: 'topright' }).addTo(map);
+L.tileLayer('https://www.onemap.gov.sg/maps/tiles/Default/{z}/{x}/{y}.png', {
+  minZoom: 11, maxZoom: 19, detectRetina: true,
+  attribution: '<img src="https://www.onemap.gov.sg/web-assets/images/logo/om_logo.png" alt=""/> <a href="https://www.onemap.gov.sg/" target="_blank" rel="noopener">OneMap</a> &copy; contributors | <a href="https://www.sla.gov.sg/" target="_blank" rel="noopener">Singapore Land Authority</a> | Routes: BRouter, &copy; OpenStreetMap contributors',
+}).addTo(map);
+const routeLayer = L.layerGroup().addTo(map);
+const placeLayer = L.layerGroup().addTo(map);
+const pin = (label, kind = '') => L.divIcon({ className: '', html: `<span class="pin ${kind}">${label}</span>`, iconSize: [26, 26] });
+
+function drawPlaces() {
+  placeLayer.clearLayers();
+  for (const [which, label] of [['start', 'A'], ['end', 'B']]) {
+    const place = state.places[which];
+    if (place) L.marker([place.lat, place.lon], { icon: pin(label, which), title: place.name, zIndexOffset: 500 }).addTo(placeLayer);
+  }
+}
+
+function drawPlan(plan) {
+  routeLayer.clearLayers();
+  const line = plan.route.coords.map(([lon, lat]) => [lat, lon]);
+  L.polyline(line, { color: '#fff', weight: 9 }).addTo(routeLayer);
+  for (const part of plan.route.parts) {
+    L.polyline(part.coords.map(([lon, lat]) => [lat, lon]), { color: COLOURS[part.kind], weight: 5 }).addTo(routeLayer);
+  }
+  plan.stops.forEach((stop, i) => {
+    L.marker([stop.spot.lat, stop.spot.lon], { icon: pin(i + 1), title: stop.spot.name }).addTo(routeLayer);
+  });
+  map.fitBounds(L.latLngBounds(line), { padding: [30, 30] });
+}
+
+// Places
+
+function setPlace(which, place) {
+  state.places[which] = place;
+  inputs[which].value = place?.name ?? '';
+  drawPlaces();
+  const chosen = Object.values(state.places).filter(Boolean);
+  if (chosen.length === 2) map.fitBounds(chosen.map((p) => [p.lat, p.lon]), { padding: [40, 40] });
+  else if (place) map.setView([place.lat, place.lon], 16);
+}
+
+function setPicking(which) {
+  state.picking = which;
+  document.body.classList.toggle('picking', which !== null);
+  $('#pick-hint').hidden = which === null;
+  if (which) {
+    $('#pick-hint span').textContent = t('pickHint', { which: t(which) });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+}
+
+const pinned = (label, lat, lon) => ({ name: `${t(label)} (${lat.toFixed(5)}, ${lon.toFixed(5)})`, lat, lon });
+
+map.on('click', ({ latlng }) => {
+  const which = state.picking ?? Object.keys(state.places).find((w) => state.places[w] === null);
+  if (!which) return;
+  setPicking(null);
+  setPlace(which, pinned('droppedPin', latlng.lat, latlng.lng));
+});
+
+function locate(which) {
+  navigator.geolocation.getCurrentPosition(
+    ({ coords }) => setPlace(which, pinned('myLocation', coords.latitude, coords.longitude)),
+    () => showError('geoFailed'),
+    { enableHighAccuracy: true, timeout: 15000 },
+  );
+}
+
+function setUpSearch(which) {
+  const input = inputs[which];
+  const list = $(`#${which}-list`);
+  let timer;
+  let abort;
+  let active = -1;
+
+  const close = () => {
+    clearTimeout(timer);
+    abort?.abort();
+    list.hidden = true;
+    active = -1;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+  };
+  const show = (...items) => {
+    list.replaceChildren(...items);
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+  };
+  const search = async (text) => {
+    abort = new AbortController();
+    const { signal } = abort;
+    try {
+      const places = await searchPlaces(text, get, signal);
+      if (signal.aborted) return;
+      show(...places.map((place, i) => {
+        const item = el('li', { id: `${which}-${i}` }, place.name, el('small', { textContent: place.address }));
+        item.setAttribute('role', 'option');
+        item.addEventListener('mousedown', (event) => event.preventDefault());
+        item.addEventListener('click', () => { close(); setPlace(which, place); });
+        return item;
+      }));
+      if (places.length === 0) show(el('li', { textContent: t('noResults') }));
+    } catch {
+      if (!signal.aborted) show(el('li', { textContent: t('searchFailed') }));
+    }
+  };
+
+  input.addEventListener('input', () => {
+    close();
+    state.places[which] = null;
+    drawPlaces();
+    const text = input.value.trim();
+    if (text.length >= 2) timer = setTimeout(search, SEARCH_DELAY_MS, text);
+  });
+  input.addEventListener('blur', close);
+  input.addEventListener('keydown', (event) => {
+    const options = $$('[role=option]', list);
+    if (event.key === 'Escape') close();
+    if (list.hidden || options.length === 0) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      active = (active + (event.key === 'ArrowDown' ? 1 : options.length - Math.min(active, 0) - 1) + options.length) % options.length;
+      options.forEach((o, i) => o.setAttribute('aria-selected', String(i === active)));
+      options[active].scrollIntoView({ block: 'nearest' });
+      input.setAttribute('aria-activedescendant', options[active].id);
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      options[Math.max(active, 0)].click();
+    }
+  });
+}
+
+// Settings
+
+function fillSettings(settings) {
+  for (const key of Object.keys(LIMITS)) form.elements[key].value = settings[key];
+  form.elements.mode.value = settings.mode;
+}
+
+function readSettings() {
+  const settings = { mode: form.elements.mode.value };
+  let ok = true;
+  for (const [key, [min, max]] of Object.entries(LIMITS)) {
+    const value = form.elements[key].valueAsNumber;
+    const valid = value >= min && value <= max;
+    form.elements[key].setAttribute('aria-invalid', String(!valid));
+    settings[key] = value;
+    ok &&= valid;
+  }
+  return ok ? settings : null;
+}
+
+function describeSettings() {
+  const s = readSettings();
+  if (!s) return;
+  const when = state.departure === null ? t('now') : `${day(state.departure)} ${clock(state.departure)}`;
+  $('#settings-summary').textContent = `${s.speedKmh} km/h · ${t('interval')} ${s.intervalMin} · ${t('break')} ${s.breakMin} · ${when}`;
+}
+
+// Planning
+
+function showError(code) {
+  $('#error').textContent = code ? t(code) : '';
+  $('#error').hidden = !code;
+}
+
+function setView(view) {
+  if (state.view.status === 'planning') state.view.abort.abort();
+  state.view = view;
+  render();
+}
+
+async function plan() {
+  const settings = readSettings();
+  if (!settings) {
+    $('details').open = true;
+    return showError('badSettings');
+  }
+  const { start, end } = state.places;
+  if (!start || !end) return showError('needPlaces');
+  saveSettings(storage, settings);
+
+  const abort = new AbortController();
+  routeLayer.clearLayers();
+  setView({ status: 'planning', abort });
+  let next;
+  try {
+    const { spots } = await parking.catch(() => { throw Object.assign(new Error('parking'), { code: 'parkingFailed' }); });
+    const request = { ...settings, start, end, departure: state.departure ?? Date.now() };
+    next = { status: 'ready', plan: await planRide(request, { router, parking: spots, signal: abort.signal }), rain: null, editing: false };
+  } catch (error) {
+    if (!error.code || error.name === 'AbortError') console.error(error);
+    next = { status: 'failed', code: typeof error.code === 'string' ? error.code : 'server' };
+  }
+  if (abort.signal.aborted) return;
+  setView(next);
+  if (next.status !== 'ready') return;
+  drawPlan(next.plan);
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  next.rain = await fetchForecast(get)
+    .then((forecast) => rainOnRoute(next.plan.route, { departure: next.plan.departure, eta: next.plan.schedule.eta }, forecast))
+    .catch(() => ({ status: 'unavailable' }));
+  if (state.view === next) render();
+}
+
+// Results
+
+const duration = (min) => {
+  const whole = Math.round(min);
+  return whole < 60 ? t('minutes', { m: whole }) : t('hours', { h: Math.floor(whole / 60), m: whole % 60 });
+};
+const percent = (share) => `${share > 0 && share < 0.01 ? '<1' : Math.round(share * 100)}%`;
+
+function rainBanner(rain) {
+  if (!rain) return '';
+  if (rain.status === 'unavailable') return el('div', { className: 'rain', textContent: t('rainUnavailable') });
+  const times = { start: clock(rain.start), end: clock(rain.end) };
+  if (rain.status === 'outside') return el('div', { className: 'rain', textContent: t('outside', times) });
+  const banner = el('div', { className: rain.status === 'rain' ? 'rain wet' : 'rain' }, el('b', { textContent: t(rain.status) }));
+  if (rain.areas.length > 0) banner.append(el('ul', {}, ...rain.areas.map((a) => el('li', { textContent: `${a.name}: ${a.forecast}` }))));
+  banner.append(el('small', { textContent: t('period', times) }));
+  return banner;
+}
+
+function surfaceSection({ shares, crossings }) {
+  const used = KINDS.filter((k) => shares[k] > 0);
+  const bar = el('div', { className: 'bar' }, ...used.map((k) => {
+    const piece = el('span');
+    piece.style.cssText = `flex:${shares[k]};background:${COLOURS[k]}`;
+    return piece;
+  }));
+  const legend = el('ul', { className: 'legend' }, ...used.map((k) => {
+    const swatch = el('i');
+    swatch.style.background = COLOURS[k];
+    const item = el('li', {}, swatch, `${t(k)} ${percent(shares[k])}`);
+    item.dataset.kind = k;
+    return item;
+  }));
+  return [el('h2', { textContent: t('surface') }), bar, legend, el('p', { className: 'note', textContent: t('crossings', { n: crossings }) })];
+}
+
+function timeline(plan) {
+  const { schedule, stops, intervalMin } = plan;
+  const entry = (label, kind, title, ...lines) => el('li', {}, el('span', { className: `pin ${kind}`, textContent: label }), title, ...lines.filter(Boolean));
+  const line = (textContent, className = '') => el('div', { textContent, className });
+  return el('ol', { className: 'timeline' },
+    entry('A', 'start', el('b', { textContent: plan.start.name }), line(t('leave', { time: clock(plan.departure) }))),
+    ...stops.map((stop, i) => {
+      const { spot } = stop;
+      const name = el('button', { type: 'button', textContent: spot.name });
+      name.addEventListener('click', () => {
+        map.setView([spot.lat, spot.lon], 18);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+      return entry(i + 1, 'stop', name,
+        line(t('arriveDepart', { arrive: clock(stop.arrive), depart: clock(stop.depart) })),
+        line(t('stopMeta', { type: spot.type, racks: spot.racks, shelter: t(spot.sheltered ? 'sheltered' : 'unsheltered'), detour: Math.round(stop.detour) })),
+        stop.gapTooLong && line(t('gapLong', { n: intervalMin }), 'warn'));
+    }),
+    entry('B', 'end', el('b', { textContent: plan.end.name }), line(t('arrive', { time: clock(schedule.eta) })),
+      schedule.finalGapTooLong && line(t('finalLong', { n: intervalMin }), 'warn')));
+}
+
+function download(plan, extension) {
+  const [text, type] = extension === 'gpx'
+    ? [toGpx(plan), 'application/gpx+xml'] : [toKml(plan), 'application/vnd.google-earth.kml+xml'];
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  el('a', { href: url, download: fileName(plan.departure, extension) }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+function resultSections({ plan, rain, editing }) {
+  const { schedule, route } = plan;
+  const stat = (label, value) => el('div', {}, el('dt', { textContent: t(label) }), el('dd', { textContent: value }));
+  const exportButton = (extension) => {
+    const button = el('button', { type: 'button', textContent: `${t('export')} ${extension.toUpperCase()}` });
+    button.addEventListener('click', () => download(plan, extension));
+    return button;
+  };
+  const edit = el('button', { type: 'button', id: 'edit', textContent: t('edit') });
+  edit.addEventListener('click', () => {
+    state.view.editing = true;
+    render();
+    inputs.start.focus();
+  });
+  const trip = el('div', { className: 'trip' }, el('div', {},
+    el('b', { textContent: `${plan.start.name} → ${plan.end.name}` }),
+    el('small', { textContent: `${t(`mode${plan.mode.toUpperCase()}`)} · ${plan.speedKmh} km/h` })), edit);
+  const noStops = schedule.finalGapTooLong ? 'noParking' : 'noStops';
+  return [
+    editing ? '' : trip,
+    el('dl', { className: 'stats' },
+      stat('distance', `${(route.length / 1000).toFixed(1)} km`), stat('riding', duration(schedule.ridingMin)),
+      stat('total', duration(schedule.totalMin)), stat('eta', clock(schedule.eta))),
+    rainBanner(rain),
+    ...surfaceSection(plan.surface),
+    el('h2', { textContent: t('stops') }),
+    plan.stops.length === 0 ? el('p', { className: 'note', textContent: t(noStops) }) : '',
+    timeline(plan),
+    el('h2', { textContent: t('export') }),
+    el('div', { className: 'exports' }, exportButton('gpx'), exportButton('kml')),
+    el('p', { className: 'note', textContent: t('exportHint') }),
+  ];
+}
+
+function render() {
+  const { view } = state;
+  document.documentElement.lang = state.language === 'zh' ? 'zh-CN' : 'en';
+  document.title = t('title');
+  for (const node of $$('[data-t]')) node.textContent = t(node.dataset.t);
+  for (const node of $$('[data-label]')) {
+    node.title = t(node.dataset.label);
+    node.setAttribute('aria-label', t(node.dataset.label));
+  }
+  for (const node of $$('[data-placeholder]')) node.placeholder = t(node.dataset.placeholder);
+  describeSettings();
+  const button = $('#plan');
+  button.disabled = view.status === 'planning';
+  button.textContent = t(view.status === 'planning' ? 'planning' : 'plan');
+  showError(view.status === 'failed' ? view.code : null);
+  form.hidden = view.status === 'ready' && !view.editing;
+  $('#result').hidden = view.status !== 'ready';
+  $('#result').replaceChildren(...(view.status === 'ready' ? resultSections(view) : []));
+}
+
+// Wiring
+
+setUpSearch('start');
+setUpSearch('end');
+for (const button of $$('[data-act]')) {
+  const { which } = button.closest('[data-which]').dataset;
+  button.addEventListener('click', () => (button.dataset.act === 'locate' ? locate(which) : setPicking(which)));
+}
+$('#pick-hint button').addEventListener('click', () => setPicking(null));
+$('#swap').addEventListener('click', () => {
+  const { start, end } = state.places;
+  setPlace('start', end);
+  setPlace('end', start);
+});
+$('#language').addEventListener('click', () => {
+  state.language = state.language === 'zh' ? 'en' : 'zh';
+  t = translator(state.language);
+  try {
+    storage.setItem('cycling-planner-language', state.language);
+  } catch {
+    // The choice then lasts until the page is closed.
+  }
+  render();
+  showParkingInfo();
+});
+form.elements.departure.addEventListener('change', (event) => {
+  state.departure = event.target.value ? fromInput(event.target.value) : null;
+  describeSettings();
+});
+$('#now').addEventListener('click', () => {
+  state.departure = null;
+  form.elements.departure.value = '';
+  describeSettings();
+});
+form.addEventListener('input', describeSettings);
+form.addEventListener('submit', (event) => {
+  event.preventDefault();
+  plan();
+});
+
+const showParkingInfo = () => parking.then(
+  ({ source, updated }) => { $('#parking-info').textContent = t('parkingInfo', { source, updated }); },
+  () => { $('#parking-info').textContent = t('parkingFailed'); },
+);
+
+fillSettings(loadSettings(storage));
+render();
+showParkingInfo();
