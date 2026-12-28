@@ -5,8 +5,6 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - run: |
-          for q in "one north mrt" "321 clementi avenue 5" "129905" "Bishan-Ang Mo Kio Park" "vivocity" "nus" "10 dover road" "east coast park"; do
-            echo "== $q"; curl -s -m 15 -w '\n%{http_code} %{time_total}\n' -G --data-urlencode "q=$q" -d limit=4 -d bbox=103.59,1.15,104.1,1.48 https://photon.komoot.io/api/ | jq -c '.features? // . | if type=="array" then .[]|[.properties.name,.properties.housenumber,.properties.street,.properties.postcode,.geometry.coordinates] else . end'
-            sleep 1
-          done
+      - uses: actions/checkout@v6
+      - run: mkdir /tmp/pw && cd /tmp/pw && npm i playwright && npx playwright install --with-deps chromium
+      - run: NODE_PATH=/tmp/pw/node_modules node .claude/skills/verify-cycling-planner/drive.cjs --url https://th2552.github.io/cycling-planner/ --from "VivoCity" --to "Bishan-Ang Mo Kio Park" --interval 20
