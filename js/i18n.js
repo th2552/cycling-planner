@@ -22,7 +22,7 @@ const TEXT = {
     noRoute: 'No route found for this mode. Try another mode, or move the start or end closer to a path.',
     offline: 'The route server cannot be reached. Check your connection and try again.', server: 'The route server returned an error. Try again in a minute.',
     busy: 'The route server is busy. Try again in a moment.',
-    parkingFailed: 'Parking data did not load. Reload the page and try again.', parkingInfo: 'Parking: {source}, {updated}', hours: '{h} h {m} min', minutes: '{m} min', language: '中文',
+    parkingFailed: 'Parking data did not load. Reload the page and try again.', parkingInfo: 'Parking data: {source}, last changed on {updated}.', nextUpdate: 'Next scheduled update: {day}, {time} Singapore time. GitHub runs it once a month and may start late. New or removed racks do not show until then.', history: 'Recent searches', fullscreen: 'Full screen map', exitFullscreen: 'Exit full screen', hours: '{h} h {m} min', minutes: '{m} min', language: '中文',
   },
   zh: {
     title: '骑行路线规划', tagline: '新加坡骑行路线与沿途停车点',
@@ -47,7 +47,7 @@ const TEXT = {
     noRoute: '此模式下没有找到路线。请换一种模式，或把起点、终点移近道路。',
     offline: '无法连接路线服务器。请检查网络后重试。', server: '路线服务器返回错误，请稍后再试。',
     busy: '路线服务器繁忙，请稍后再试。',
-    parkingFailed: '停车点数据加载失败，请刷新页面重试。', parkingInfo: '停车点数据：{source}，{updated}', hours: '{h} 小时 {m} 分', minutes: '{m} 分钟', language: 'EN',
+    parkingFailed: '停车点数据加载失败，请刷新页面重试。', parkingInfo: '停车点数据：{source}，最近变更于 {updated}。', nextUpdate: '下次计划更新：新加坡时间 {day} {time}。更新由 GitHub 每月运行一次，可能延后开始；在此之前，新增或拆除的停车点不会显示。', history: '最近搜索', fullscreen: '全屏地图', exitFullscreen: '退出全屏', hours: '{h} 小时 {m} 分', minutes: '{m} 分钟', language: 'EN',
   },
 };
 

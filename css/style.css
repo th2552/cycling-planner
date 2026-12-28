@@ -95,6 +95,21 @@ summary small { display: block; color: var(--muted); padding-left: 17px; }
 .exports button:hover { background: #e4f2ea; }
 footer { margin-top: 24px; font-size: .8125rem; color: var(--muted); }
 
+#history h2 { margin-top: 20px; }
+#history ul { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+#history li + li { border-top: 1px solid var(--line); }
+#history button { width: 100%; padding: 10px 12px; border: 0; background: var(--paper); text-align: left; }
+#history button:hover { background: #e4f2ea; }
+#history button:focus-visible { outline-offset: -3px; }
+#history b { display: block; font-size: .9375rem; font-weight: 600; line-height: 1.3; }
+#history small { color: var(--muted); }
+footer p { margin: 0 0 4px; }
+
+#fullscreen { width: 34px; height: 34px; padding: 0; border: 2px solid #0003; border-radius: 4px; background: #fff no-repeat center / 18px url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5'><path d='M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6'/></svg>"); background-clip: padding-box; }
+.fullscreen { overflow: hidden; }
+.fullscreen #map { position: fixed; inset: 0; z-index: 5; width: auto; height: auto; }
+.fullscreen #fullscreen { background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5'><path d='M9 3v6H3M21 9h-6V3M15 21v-6h6M3 15h6v6'/></svg>"); }
+
 #pick-hint { position: fixed; z-index: 10; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 24px); padding: 6px 6px 6px 16px; border-radius: 12px; background: var(--ink); color: #fff; }
 #pick-hint button { background: none; border-color: #fff6; }
 .picking #map { cursor: crosshair; }

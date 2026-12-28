@@ -8,6 +8,8 @@ const valid = {
   ...Object.fromEntries(Object.entries(LIMITS).map(([key, [min, max]]) => [key, (v) => typeof v === 'number' && v >= min && v <= max])),
 };
 
+export const validSettings = (settings) => Object.keys(DEFAULTS).every((key) => valid[key](settings?.[key]));
+
 export function loadSettings(storage) {
   let saved = {};
   try {

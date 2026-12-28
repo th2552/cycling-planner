@@ -8,11 +8,12 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 DATAMALL = "https://datamall2.mytransport.sg/ltaodataservice/BicycleParkingv2"
 STATIC = "https://api-open.data.gov.sg/v1/public/api/datasets/d_937424cca6d1617288a82a7aeb89f76d/poll-download"
+SINGAPORE_TIME = timezone(timedelta(hours=8))
 OUTPUT = Path(__file__).resolve().parent.parent / "data" / "parking.json"
 
 SOUTH, NORTH, WEST, EAST = 1.16, 1.48, 103.60, 104.10
@@ -137,7 +138,7 @@ def save(source, rows, path=OUTPUT, today=None):
     if old.get("rows") == rows:
         print("No change")
         return False
-    head = json.dumps({"source": source, "updated": str(today or date.today()), "fields": FIELDS})[:-1]
+    head = json.dumps({"source": source, "updated": str(today or datetime.now(SINGAPORE_TIME).date()), "fields": FIELDS})[:-1]
     body = ",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in rows)
     path.write_text(f'{head}, "rows": [\n{body}\n]}}\n')
     print(f"Wrote {len(rows)} spots from {source}")

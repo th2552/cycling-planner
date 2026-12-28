@@ -32,3 +32,28 @@ test('a short ride needs one request and has no stops', async () => {
   assert.equal(calls.length, 1);
   assert.deepEqual(plan.stops, []);
 });
+
+// Riding to a stop costs `extra` metres more than the base line, as when the rack is behind a building.
+const detouring = (calls, extra) => ({
+  route: async (waypoints) => {
+    calls.push(waypoints);
+    const direct = line(waypoints);
+    if (waypoints.length === 2) return direct;
+    const longer = direct.length + extra * (waypoints.length - 2);
+    return { ...direct, length: longer, cum: direct.cum.map((m) => (m * longer) / direct.length) };
+  },
+});
+
+test('when the real way to a stop breaks the interval, an earlier stop is chosen', async () => {
+  const calls = [];
+  const trip = { ...base, end: { lon: 103.86, lat: 1.3 } };
+  const plan = await planRide(trip, { router: detouring(calls, 400), parking: [spot(103.8445), spot(103.838)] });
+  assert.deepEqual(plan.stops.map((s) => [s.spot.name, s.gapTooLong]), [['P103.838', false]]);
+  assert.equal(calls.length, 3);
+});
+
+test('when no earlier stop helps, the first choice stays and is flagged', async () => {
+  const trip = { ...base, end: { lon: 103.86, lat: 1.3 } };
+  const plan = await planRide(trip, { router: detouring([], 400), parking: [spot(103.8445)] });
+  assert.deepEqual(plan.stops.map((s) => [s.spot.name, s.gapTooLong]), [['P103.8445', true]]);
+});

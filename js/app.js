@@ -2,12 +2,13 @@ import * as L from '../vendor/leaflet/leaflet.js';
 import { translator } from './i18n.js';
 import { LIMITS, loadSettings, saveSettings } from './settings.js';
 import { createRouter, KINDS } from './routing.js';
-import { loadParking } from './parking.js';
+import { addSearch, loadHistory, saveHistory } from './history.js';
+import { loadParking, nextRefresh } from './parking.js';
 import { planRide } from './planner.js';
 import { fetchForecast, rainOnRoute } from './weather.js';
 import { matchStations, searchPlaces } from './geocode.js';
 import { fileName, toGpx, toKml } from './export.js';
-import { clock, day, fromInput } from './time.js';
+import { clock, day, fromInput, longDay } from './time.js';
 
 const SINGAPORE = [[1.2, 103.6], [1.48, 104.05]];
 const SEARCH_DELAY_MS = 300;
@@ -40,6 +41,8 @@ const state = {
   places: { start: null, end: null },
   departure: null, // null means "now", read when the user presses Plan
   picking: null,
+  fullscreen: false,
+  history: loadHistory(storage),
   view: { status: 'idle' }, // idle | planning {abort} | failed {code} | ready {plan, rain, editing}
 };
 let t = translator(state.language);
@@ -59,9 +62,26 @@ L.tileLayer('https://www.onemap.gov.sg/maps/tiles/Default/{z}/{x}/{y}.png', {
   minZoom: 11, maxZoom: 19, detectRetina: true,
   attribution: '<img src="https://www.onemap.gov.sg/web-assets/images/logo/om_logo.png" alt=""/> <a href="https://www.onemap.gov.sg/" target="_blank" rel="noopener">OneMap</a> &copy; contributors | <a href="https://www.sla.gov.sg/" target="_blank" rel="noopener">Singapore Land Authority</a> | Routes: BRouter, search: Photon, &copy; OpenStreetMap contributors',
 }).addTo(map);
+const FullscreenButton = L.Control.extend({
+  onAdd() {
+    const button = el('button', { type: 'button', id: 'fullscreen' });
+    L.DomEvent.disableClickPropagation(button);
+    button.addEventListener('click', () => setFullscreen(!state.fullscreen));
+    return button;
+  },
+});
+new FullscreenButton({ position: 'topright' }).addTo(map);
 const routeLayer = L.layerGroup().addTo(map);
 const placeLayer = L.layerGroup().addTo(map);
 const pin = (label, kind = '') => L.divIcon({ className: '', html: `<span class="pin ${kind}">${label}</span>`, iconSize: [26, 26] });
+
+// iPhone Safari has no Fullscreen API for a map, so the map fills the page instead. That works everywhere.
+function setFullscreen(on) {
+  state.fullscreen = on;
+  document.body.classList.toggle('fullscreen', on);
+  map.invalidateSize();
+  render();
+}
 
 function drawPlaces() {
   placeLayer.clearLayers();
@@ -209,6 +229,12 @@ function readSettings() {
   return ok ? settings : null;
 }
 
+function setDeparture(time) {
+  state.departure = time;
+  if (time === null) form.elements.departure.value = '';
+  describeSettings();
+}
+
 function describeSettings() {
   const s = readSettings();
   if (!s) return;
@@ -238,6 +264,8 @@ async function plan() {
   const { start, end } = state.places;
   if (!start || !end) return showError('needPlaces');
   saveSettings(storage, settings);
+  state.history = addSearch(state.history, { start, end, settings });
+  saveHistory(storage, state.history);
 
   const abort = new AbortController();
   routeLayer.clearLayers();
@@ -260,6 +288,14 @@ async function plan() {
     .then((forecast) => rainOnRoute(next.plan.route, { departure: next.plan.departure, eta: next.plan.schedule.eta }, forecast))
     .catch(() => ({ status: 'unavailable' }));
   if (state.view === next) render();
+}
+
+function runAgain({ start, end, settings }) {
+  fillSettings(settings);
+  setDeparture(null);
+  setPlace('start', start);
+  setPlace('end', end);
+  plan();
 }
 
 // Results
@@ -313,7 +349,7 @@ function timeline(plan) {
       });
       return entry(i + 1, 'stop', name,
         line(t('arriveDepart', { arrive: clock(stop.arrive), depart: clock(stop.depart) })),
-        line(t('stopMeta', { type: spot.type, racks: spot.racks, shelter: t(spot.sheltered ? 'sheltered' : 'unsheltered'), detour: Math.round(stop.detour) })),
+        line(t('stopMeta', { type: spot.type.replace('_RACKS', ' racks'), racks: spot.racks, shelter: t(spot.sheltered ? 'sheltered' : 'unsheltered'), detour: Math.round(stop.detour) })),
         stop.gapTooLong && line(t('gapLong', { n: intervalMin }), 'warn'));
     }),
     entry('B', 'end', el('b', { textContent: plan.end.name }), line(t('arrive', { time: clock(schedule.eta) })),
@@ -344,7 +380,7 @@ function resultSections({ plan, rain, editing }) {
   });
   const trip = el('div', { className: 'trip' }, el('div', {},
     el('b', { textContent: `${plan.start.name} → ${plan.end.name}` }),
-    el('small', { textContent: `${t(`mode${plan.mode.toUpperCase()}`)} · ${plan.speedKmh} km/h` })), edit);
+    el('small', { textContent: `${modeName(plan.mode)} · ${plan.speedKmh} km/h` })), edit);
   const noStops = schedule.finalGapTooLong ? 'noParking' : 'noStops';
   return [
     editing ? '' : trip,
@@ -359,6 +395,21 @@ function resultSections({ plan, rain, editing }) {
     el('h2', { textContent: t('export') }),
     el('div', { className: 'exports' }, exportButton('gpx'), exportButton('kml')),
     el('p', { className: 'note', textContent: t('exportHint') }),
+  ];
+}
+
+const modeName = (mode) => t(`mode${mode.toUpperCase()}`);
+
+function historySections() {
+  return [
+    el('h2', { textContent: t('history') }),
+    el('ul', {}, ...state.history.map((search) => {
+      const button = el('button', { type: 'button' },
+        el('b', { textContent: `${search.start.name} → ${search.end.name}` }),
+        el('small', { textContent: `${modeName(search.settings.mode)} · ${search.settings.speedKmh} km/h` }));
+      button.addEventListener('click', () => runAgain(search));
+      return el('li', {}, button);
+    })),
   ];
 }
 
@@ -378,6 +429,11 @@ function render() {
   button.textContent = t(view.status === 'planning' ? 'planning' : 'plan');
   showError(view.status === 'failed' ? view.code : null);
   form.hidden = view.status === 'ready' && !view.editing;
+  $('#history').hidden = state.history.length === 0;
+  $('#history').replaceChildren(...historySections());
+  const fullscreen = $('#fullscreen');
+  fullscreen.title = t(state.fullscreen ? 'exitFullscreen' : 'fullscreen');
+  fullscreen.setAttribute('aria-label', fullscreen.title);
   $('#result').hidden = view.status !== 'ready';
   $('#result').replaceChildren(...(view.status === 'ready' ? resultSections(view) : []));
 }
@@ -408,13 +464,11 @@ $('#language').addEventListener('click', () => {
   showParkingInfo();
 });
 form.elements.departure.addEventListener('change', (event) => {
-  state.departure = event.target.value ? fromInput(event.target.value) : null;
-  describeSettings();
+  setDeparture(event.target.value ? fromInput(event.target.value) : null);
 });
-$('#now').addEventListener('click', () => {
-  state.departure = null;
-  form.elements.departure.value = '';
-  describeSettings();
+$('#now').addEventListener('click', () => setDeparture(null));
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && state.fullscreen) setFullscreen(false);
 });
 form.addEventListener('input', describeSettings);
 form.addEventListener('submit', (event) => {
@@ -423,7 +477,13 @@ form.addEventListener('submit', (event) => {
 });
 
 const showParkingInfo = () => parking.then(
-  ({ source, updated }) => { $('#parking-info').textContent = t('parkingInfo', { source, updated }); },
+  ({ source, updated }) => {
+    const next = nextRefresh(Date.now());
+    $('#parking-info').replaceChildren(
+      el('p', { textContent: t('parkingInfo', { source, updated: longDay(Date.parse(updated), state.language) }) }),
+      el('p', { textContent: t('nextUpdate', { day: longDay(next, state.language), time: clock(next) }) }),
+    );
+  },
   () => { $('#parking-info').textContent = t('parkingFailed'); },
 );
 

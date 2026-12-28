@@ -151,3 +151,6 @@ Checked on 2026-12-28.
 - When no parking lies in the second half of the interval, the next spot after it is used and flagged, however far it is.
 - The straight-line detour to a spot counts towards the gap. Final warnings use the re-routed distances.
 - The PCN overlay (§8, optional) is not built.
+- DataMall limits `Dist` to 0.5 km, so a refresh makes about 4,100 calls and takes 27 minutes.
+- The cron in §9 runs at 18:00 UTC on the 1st, which is 02:00 on the 2nd in Singapore, not the 1st. The app shows the real time.
+- When a real detour makes a leg longer than X although placement expected it to fit, the app places the stops once more with a shorter reach. This can add a third route request.
