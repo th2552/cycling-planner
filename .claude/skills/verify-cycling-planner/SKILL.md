@@ -34,6 +34,8 @@ Options: `--url`, `--out`, `--from`, `--to`, `--interval`. The default trip is o
 
 `operation killed by thread-priority-watchdog` means brouter.de is busy. The app retries three times. If a run still fails with "The route server is busy", run it again later.
 
+`ui-regressions.cjs` in the same folder replays interface bugs from earlier reviews with every service mocked. Run it after changing `js/app.js`; it takes about 20 seconds.
+
 ## Evidence
 
 `evidence/` holds `1-form.png`, `2-mode-{a,b,c}.png`, `3-details.png`, `4-fullscreen.png`, `5-history.png`, `mode-{a,b,c}.webm`, the GPX and KML files, and `results.json`. Look at the screenshots, because the checks do not judge layout. Git ignores the folder.

@@ -41,9 +41,11 @@ const state = {
   places: { start: null, end: null },
   departure: null, // null means "now", read when the user presses Plan
   picking: null,
+  locating: { start: null, end: null },
   fullscreen: false,
   history: loadHistory(storage),
-  view: { status: 'idle' }, // idle | planning {abort} | failed {code} | ready {plan, rain, editing}
+  view: { status: 'idle' }, // idle | planning {abort} | ready {plan, rain, editing}
+  error: null, // a key of the texts in i18n.js
 };
 let t = translator(state.language);
 
@@ -53,8 +55,6 @@ const router = createRouter({ fetch: get, loadProfile: async (mode) => (await ge
 const parking = loadParking(get);
 parking.catch(() => {});
 const stations = get('data/stations.json').then((response) => response.json()).catch(() => []);
-
-// Map
 
 const map = L.map('map', { zoomControl: false }).fitBounds(SINGAPORE);
 L.control.zoom({ position: 'topright' }).addTo(map);
@@ -79,7 +79,9 @@ const pin = (label, kind = '') => L.divIcon({ className: '', html: `<span class=
 function setFullscreen(on) {
   state.fullscreen = on;
   document.body.classList.toggle('fullscreen', on);
+  $('main').inert = on;
   map.invalidateSize();
+  if (!on && state.view.status === 'ready') fitRoute(state.view.plan);
   render();
 }
 
@@ -91,23 +93,24 @@ function drawPlaces() {
   }
 }
 
+const lineOf = (plan) => plan.route.coords.map(([lon, lat]) => [lat, lon]);
+const fitRoute = (plan) => map.fitBounds(L.latLngBounds(lineOf(plan)), { paddingTopLeft: [30, 30], paddingBottomRight: [30, 60] });
+
 function drawPlan(plan) {
   routeLayer.clearLayers();
-  const line = plan.route.coords.map(([lon, lat]) => [lat, lon]);
-  L.polyline(line, { color: '#fff', weight: 9 }).addTo(routeLayer);
+  L.polyline(lineOf(plan), { color: '#fff', weight: 9 }).addTo(routeLayer);
   for (const part of plan.route.parts) {
     L.polyline(part.coords.map(([lon, lat]) => [lat, lon]), { color: COLOURS[part.kind], weight: 5 }).addTo(routeLayer);
   }
   plan.stops.forEach((stop, i) => {
     L.marker([stop.spot.lat, stop.spot.lon], { icon: pin(i + 1), title: stop.spot.name }).addTo(routeLayer);
   });
-  map.fitBounds(L.latLngBounds(line), { paddingTopLeft: [30, 30], paddingBottomRight: [30, 60] });
+  fitRoute(plan);
 }
-
-// Places
 
 function setPlace(which, place) {
   state.places[which] = place;
+  state.locating[which] = null;
   inputs[which].value = place?.name ?? '';
   drawPlaces();
   const chosen = Object.values(state.places).filter(Boolean);
@@ -135,9 +138,11 @@ map.on('click', ({ latlng }) => {
 });
 
 function locate(which) {
+  const request = {};
+  state.locating[which] = request;
   navigator.geolocation.getCurrentPosition(
-    ({ coords }) => setPlace(which, pinned('myLocation', coords.latitude, coords.longitude)),
-    () => showError('geoFailed'),
+    ({ coords }) => state.locating[which] === request && setPlace(which, pinned('myLocation', coords.latitude, coords.longitude)),
+    () => state.locating[which] === request && showError('geoFailed'),
     { enableHighAccuracy: true, timeout: 15000 },
   );
 }
@@ -209,8 +214,6 @@ function setUpSearch(which) {
   });
 }
 
-// Settings
-
 function fillSettings(settings) {
   for (const key of Object.keys(LIMITS)) form.elements[key].value = settings[key];
   form.elements.mode.value = settings.mode;
@@ -242,11 +245,11 @@ function describeSettings() {
   $('#settings-summary').textContent = `${s.speedKmh} km/h · ${t('interval')} ${s.intervalMin} · ${t('break')} ${s.breakMin} · ${when}`;
 }
 
-// Planning
-
+// The message sits in the form, so full screen ends to show it.
 function showError(code) {
-  $('#error').textContent = code ? t(code) : '';
-  $('#error').hidden = !code;
+  state.error = code;
+  if (state.fullscreen) setFullscreen(false);
+  else render();
 }
 
 function setView(view) {
@@ -268,6 +271,9 @@ async function plan() {
   saveHistory(storage, state.history);
 
   const abort = new AbortController();
+  setPicking(null);
+  state.locating = { start: null, end: null };
+  state.error = null;
   routeLayer.clearLayers();
   setView({ status: 'planning', abort });
   let next;
@@ -277,11 +283,13 @@ async function plan() {
     next = { status: 'ready', plan: await planRide(request, { router, parking: spots, signal: abort.signal }), rain: null, editing: false };
   } catch (error) {
     if (!error.code || error.name === 'AbortError') console.error(error);
-    next = { status: 'failed', code: typeof error.code === 'string' ? error.code : 'server' };
+    if (abort.signal.aborted) return;
+    setView({ status: 'idle' });
+    showError(typeof error.code === 'string' ? error.code : 'server');
+    return;
   }
   if (abort.signal.aborted) return;
   setView(next);
-  if (next.status !== 'ready') return;
   drawPlan(next.plan);
   window.scrollTo({ top: 0, behavior: 'smooth' });
   next.rain = await fetchForecast(get)
@@ -297,8 +305,6 @@ function runAgain({ start, end, settings }) {
   setPlace('end', end);
   plan();
 }
-
-// Results
 
 const duration = (min) => {
   const whole = Math.round(min);
@@ -406,7 +412,7 @@ function historySections() {
     el('ul', {}, ...state.history.map((search) => {
       const button = el('button', { type: 'button' },
         el('b', { textContent: `${search.start.name} → ${search.end.name}` }),
-        el('small', { textContent: `${modeName(search.settings.mode)} · ${search.settings.speedKmh} km/h` }));
+        el('small', { textContent: t('historyMeta', { ...search.settings, mode: modeName(search.settings.mode) }) }));
       button.addEventListener('click', () => runAgain(search));
       return el('li', {}, button);
     })),
@@ -427,7 +433,8 @@ function render() {
   const button = $('#plan');
   button.disabled = view.status === 'planning';
   button.textContent = t(view.status === 'planning' ? 'planning' : 'plan');
-  showError(view.status === 'failed' ? view.code : null);
+  $('#error').textContent = state.error ? t(state.error) : '';
+  $('#error').hidden = !state.error;
   form.hidden = view.status === 'ready' && !view.editing;
   $('#history').hidden = state.history.length === 0;
   $('#history').replaceChildren(...historySections());
@@ -437,8 +444,6 @@ function render() {
   $('#result').hidden = view.status !== 'ready';
   $('#result').replaceChildren(...(view.status === 'ready' ? resultSections(view) : []));
 }
-
-// Wiring
 
 setUpSearch('start');
 setUpSearch('end');
@@ -471,6 +476,10 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && state.fullscreen) setFullscreen(false);
 });
 form.addEventListener('input', describeSettings);
+window.addEventListener('storage', () => {
+  state.history = loadHistory(storage);
+  render();
+});
 form.addEventListener('submit', (event) => {
   event.preventDefault();
   plan();

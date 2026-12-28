@@ -16,7 +16,7 @@ export function makeRoute(coords, length) {
   }
   const measured = cum.at(-1);
   const scale = measured > 0 ? length / measured : 1;
-  return { coords, length, cum: cum.map((m) => m * scale) };
+  return { coords, length, cum: [...cum.slice(0, -1).map((m) => m * scale), length] };
 }
 
 export function nearestOnSegment(lon, lat, [aLon, aLat], [bLon, bLat]) {

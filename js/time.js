@@ -1,6 +1,6 @@
 // Singapore has no daylight saving, so its wall clock is always UTC+8, whatever the device is set to.
-const OFFSET_MS = 8 * 3600 * 1000;
-const local = (ms) => new Date(ms + OFFSET_MS).toISOString();
+const SINGAPORE_OFFSET_MS = 8 * 3600 * 1000;
+const local = (ms) => new Date(ms + SINGAPORE_OFFSET_MS).toISOString();
 
 export const clock = (ms) => local(ms).slice(11, 16);
 export const day = (ms) => local(ms).slice(0, 10);

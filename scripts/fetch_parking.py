@@ -1,4 +1,5 @@
 """Builds data/parking.json from LTA DataMall, or from the older data.gov.sg file when DataMall is unusable."""
+import http.client
 import json
 import math
 import os
@@ -46,7 +47,7 @@ def http_get(url, headers=None, attempts=4):
         except urllib.error.HTTPError as e:
             if e.code != 429 and e.code < 500 or attempt == attempts - 1:
                 raise
-        except urllib.error.URLError:
+        except (OSError, http.client.HTTPException):
             if attempt == attempts - 1:
                 raise
         time.sleep(5 * 2**attempt)
@@ -123,7 +124,7 @@ def collect(key, datamall=from_datamall, static=from_static):
     if key:
         try:
             return "LTA DataMall", dedupe(datamall(key))
-        except (urllib.error.URLError, ValueError, KeyError) as e:
+        except (OSError, http.client.HTTPException, ValueError, KeyError) as e:
             print(f"::warning::DataMall failed ({type(e).__name__}: {e}). Using the data.gov.sg file.")
     else:
         print("::warning::LTA_DATAMALL_KEY is not set. Using the data.gov.sg file.")
