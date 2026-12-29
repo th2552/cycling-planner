@@ -1,5 +1,3 @@
-// Checks the real placeStops against every parking layout in a bounded grid.
-// `--mutants` also proves that each property can fail, by breaking the source and expecting a counterexample.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -77,8 +75,8 @@ if (process.argv.includes('--mutants')) {
     ['never flag a long gap', 'gapTooLong: inTime.length === 0', 'gapTooLong: false'],
     ['always flag', 'gapTooLong: inTime.length === 0', 'gapTooLong: true'],
     ['pick the earliest spot', 'Math.max(...inTime.map', 'Math.min(...inTime.map'],
-    ['stop one interval too early', '> step) {\n    const ahead', '> step * 1.5) {\n    const ahead'],
-    ['allow stops past the destination check', '> step) {\n    const ahead', '> step * 0.5) {\n    const ahead'],
+    ['stop one interval too early', '> metresPerInterval) {\n    const ahead', '> metresPerInterval * 1.5) {\n    const ahead'],
+    ['allow stops past the destination check', '> metresPerInterval) {\n    const ahead', '> metresPerInterval * 0.5) {\n    const ahead'],
     ['hide a long last leg', 'finalGapTooLong: true', 'finalGapTooLong: false'],
   ];
   let survived = 0;

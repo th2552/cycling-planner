@@ -1,5 +1,3 @@
-# Mode A: roads allowed. Everything rideable costs its length, cycleways and park connectors slightly less.
-
 ---context:global
 
 assign validForBikes = true

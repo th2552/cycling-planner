@@ -32,7 +32,7 @@ It takes under a second and needs only Node. It runs the real `placeStops`, not 
 
 Covered: routes of 100 to 1,000 m in 100 m units, intervals of 200, 300, 400, 500 and 700 m, and at each unit no parking, parking on the route, or parking 50 m away. That is 147,620 cases. Real routes are longer and their spots are not on a grid, so a pass is evidence for them and not a proof.
 
-Not covered: `findCandidates`, `locateStops`, `buildSchedule`, the re-routed distances, and two spots at one point. Unit tests in `tests/stops.test.js` cover those with examples.
+Not covered: `findCandidates`, `matchStopsInRidingOrder`, `buildSchedule`, the re-routed distances, and two spots at one point. Unit tests in `tests/stops.test.js` cover those with examples.
 
 ## Read a failure
 

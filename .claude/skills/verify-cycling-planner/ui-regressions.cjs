@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Replays interface bugs found in review, with every outside service mocked. usage: ui-regressions.cjs [url]
+const { parseArgs } = require('node:util');
 const { chromium } = require('playwright');
 
-const URL_ = process.argv[2] ?? 'http://localhost:8080/';
+const { values: args } = parseArgs({ options: { url: { type: 'string', default: 'http://localhost:8080/' } } });
 const settings = { mode: 'c', speedKmh: 10, intervalMin: 240, maxDetourM: 150, breakMin: 5 };
 const place = (name, lat, lon) => ({ name, lat, lon });
 const long = { start: place('Woodlands', 1.437, 103.786), end: place('HarbourFront', 1.2653, 103.822), settings };
@@ -29,7 +29,7 @@ async function open(browser, history = [], { fail = false } = {}) {
     return r.fulfill({ headers: cors, json: brouterResponse(points, [{ end: points.length - 1, distance: 20000, tags: 'highway=cycleway' }]) });
   });
   const page = await context.newPage();
-  await page.goto(URL_);
+  await page.goto(args.url);
   await page.locator('#parking-info p').first().waitFor();
   return page;
 }
@@ -94,7 +94,7 @@ const pinsVisible = (page) => page.evaluate(() => {
 
   page = await open(browser, [west]);
   const other = await page.context().newPage();
-  await other.goto(URL_);
+  await other.goto(args.url);
   await other.evaluate((h) => localStorage.setItem('cycling-planner-history', JSON.stringify(h)), [long, west]);
   await page.waitForTimeout(300);
   check(await page.locator('#history button').count() === 2, 'a search made in another tab appears here');

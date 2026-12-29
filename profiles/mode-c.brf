@@ -1,5 +1,3 @@
-# Mode C: no roads, cycling paths first. Footways fill gaps, and every road crossing costs as much as a long detour.
-
 ---context:global
 
 assign validForBikes = true

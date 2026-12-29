@@ -1,4 +1,3 @@
-"""Builds data/stations.json from LTA's station exits. Each station is placed at its most central exit."""
 import json
 import re
 from collections import defaultdict

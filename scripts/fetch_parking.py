@@ -1,4 +1,3 @@
-"""Builds data/parking.json from LTA DataMall, or from the older data.gov.sg file when DataMall is unusable."""
 import http.client
 import json
 import math
@@ -19,16 +18,15 @@ OUTPUT = Path(__file__).resolve().parent.parent / "data" / "parking.json"
 
 SOUTH, NORTH, WEST, EAST = 1.16, 1.48, 103.60, 104.10
 KM_PER_DEG = 111.195
-PROBE = (1.3329, 103.8480)  # Toa Payoh, dense with racks in every direction
+RACK_DENSE_PROBE = (1.3329, 103.8480)
 RADII_KM = (5, 3, 2, 1, 0.5)
-PAGE = 500
+DATAMALL_PAGE_LIMIT = 500
 PAUSE_S = 0.05
-MIN_SPOTS = 300  # the data.gov.sg file has about 400
+MIN_SPOTS = 300
 FIELDS = ["lat", "lon", "name", "type", "racks", "sheltered"]
 
 
-def grid(dist_km):
-    """Centres of circles of radius dist_km that cover Singapore. Each circle covers its inscribed square."""
+def circle_centres_covering_singapore(dist_km):
     step = dist_km * math.sqrt(2) / KM_PER_DEG * 0.99
     rows = math.ceil((NORTH - SOUTH) / step)
     cols = math.ceil((EAST - WEST) / step)
@@ -54,25 +52,23 @@ def http_get(url, headers=None, attempts=4):
 
 
 def datamall_spots(lat, lon, dist_km, get):
-    """Every record within dist_km. DataMall returns at most 500 at a time."""
     records = []
     while True:
         page = get({"Lat": lat, "Long": lon, "Dist": dist_km, "$skip": len(records)})
         if records and page and page[0] == records[0]:
             raise ValueError("DataMall ignored $skip, so results past 500 are out of reach")
         records += page
-        if len(page) < PAGE:
+        if len(page) < DATAMALL_PAGE_LIMIT:
             return records
 
 
-def usable_radius(get):
-    """The largest radius that DataMall honours, judged by how far its answers reach."""
+def largest_honoured_radius(get):
     for dist in RADII_KM:
         try:
-            records = datamall_spots(*PROBE, dist, get)
+            records = datamall_spots(*RACK_DENSE_PROBE, dist, get)
         except (ValueError, urllib.error.HTTPError):
             continue
-        reach = max((km_between(*PROBE, r["Latitude"], r["Longitude"]) for r in records), default=0)
+        reach = max((km_between(*RACK_DENSE_PROBE, r["Latitude"], r["Longitude"]) for r in records), default=0)
         if reach > 0.8 * dist:
             return dist
     raise ValueError("DataMall returned no usable parking around the probe point")
@@ -92,8 +88,8 @@ def from_datamall(key):
         body = http_get(f"{DATAMALL}?{urllib.parse.urlencode(params, safe='$')}", {"AccountKey": key, "accept": "application/json"})
         return json.loads(body)["value"]
 
-    dist = usable_radius(get)
-    centres = grid(dist)
+    dist = largest_honoured_radius(get)
+    centres = circle_centres_covering_singapore(dist)
     print(f"DataMall: radius {dist} km, {len(centres)} grid points", flush=True)
     rows = []
     for i, (lat, lon) in enumerate(centres, 1):
@@ -131,8 +127,7 @@ def collect(key, datamall=from_datamall, static=from_static):
     return "data.gov.sg LTA Bicycle Rack", dedupe(static())
 
 
-def save(source, rows, path=OUTPUT, today=None):
-    """Writes the file only when the spots differ, so an unchanged month makes no commit."""
+def save_if_changed(source, rows, path=OUTPUT, today=None):
     if len(rows) < MIN_SPOTS:
         sys.exit(f"Only {len(rows)} spots found. Keeping the existing file.")
     old = json.loads(path.read_text()) if path.exists() else {}
@@ -150,4 +145,4 @@ if __name__ == "__main__":
     source, rows = collect(os.environ.get("LTA_DATAMALL_KEY"))
     if source != "LTA DataMall" and OUTPUT.exists() and json.loads(OUTPUT.read_text())["source"] == "LTA DataMall":
         sys.exit("Keeping the existing DataMall file, which is better than the fallback.")
-    save(source, rows)
+    save_if_changed(source, rows)

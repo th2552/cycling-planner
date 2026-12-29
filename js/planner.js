@@ -1,21 +1,22 @@
-import { buildSchedule, findCandidates, locateStops, placeStops } from './stops.js';
+import { buildSchedule, findCandidates, matchStopsInRidingOrder, placeStops } from './stops.js';
 import { breakdown } from './routing.js';
 
 const at = ({ lon, lat }) => [lon, lat];
 const warnings = ({ schedule }) => schedule.stops.filter((s) => s.gapTooLong).length + Number(schedule.finalGapTooLong);
 
-// Placement measures detours in a straight line, so real legs can come out longer than planned. This is the
-// largest such excess among legs that were planned to fit the interval but do not.
-function unplannedExcess(placed, ridden, baseLength, metresPerInterval) {
-  const planned = [{ along: 0, detour: 0 }, ...placed, { along: baseLength, detour: 0 }];
-  const real = [0, ...ridden.schedule.stops.map((s) => s.along), ridden.route.length];
-  let excess = 0;
-  for (let i = 1; i < planned.length; i++) {
-    const plannedLeg = planned[i - 1].detour + planned[i].along - planned[i - 1].along + planned[i].detour;
-    const realLeg = real[i] - real[i - 1];
-    if (plannedLeg <= metresPerInterval && realLeg > metresPerInterval) excess = Math.max(excess, realLeg - plannedLeg);
-  }
-  return excess;
+function straightLineLegs(placed, baseLength) {
+  const points = [{ along: 0, detour: 0 }, ...placed, { along: baseLength, detour: 0 }];
+  return points.slice(1).map((to, i) => points[i].detour + to.along - points[i].along + to.detour);
+}
+
+function riddenLegs({ schedule, route }) {
+  const points = [0, ...schedule.stops.map((s) => s.along), route.length];
+  return points.slice(1).map((to, i) => to - points[i]);
+}
+
+function largestUnplannedExcess(planned, ridden, metresPerInterval) {
+  const excesses = planned.map((leg, i) => (leg <= metresPerInterval && ridden[i] > metresPerInterval ? ridden[i] - leg : 0));
+  return Math.max(...excesses);
 }
 
 export async function planRide(request, { router, parking, signal }) {
@@ -31,14 +32,14 @@ export async function planRide(request, { router, parking, signal }) {
       ? await router.route([at(start), ...spots.map(at), at(end)], mode, { signal })
       : base;
     const schedule = buildSchedule({
-      length: route.length, stopAlongs: locateStops(route, spots), speedKmh, breakMin, intervalMin, departure,
+      length: route.length, stopAlongs: matchStopsInRidingOrder(route, spots), speedKmh, breakMin, intervalMin, departure,
     });
     return { route, schedule, stops: schedule.stops.map((times, i) => ({ ...times, spot: spots[i], detour: chosen[i].detour })) };
   }
 
   const placed = place(metresPerInterval);
   let best = await ride(placed);
-  const excess = unplannedExcess(placed.stops, best, base.length, metresPerInterval);
+  const excess = largestUnplannedExcess(straightLineLegs(placed.stops, base.length), riddenLegs(best), metresPerInterval);
   if (excess > 0 && excess < metresPerInterval) {
     try {
       const second = await ride(place(metresPerInterval - excess));

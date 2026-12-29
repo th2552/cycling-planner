@@ -1,5 +1,3 @@
-# Mode B: no roads, fastest. Every path costs its length. Service roads only connect paths.
-
 ---context:global
 
 assign validForBikes = true

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadSettings, saveSettings, DEFAULTS } from '../js/settings.js';
+import { bestEffortStorage } from '../js/storage.js';
 
 const store = (initial) => {
   const data = new Map(initial);
@@ -14,7 +15,7 @@ test('settings survive a round trip', () => {
 });
 
 test('blocked, broken or out-of-range storage falls back to the defaults', () => {
-  const blocked = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } };
+  const blocked = bestEffortStorage(() => { throw new Error('denied'); });
   assert.deepEqual(loadSettings(blocked), DEFAULTS);
   saveSettings(blocked, DEFAULTS);
   assert.deepEqual(loadSettings(store([['cycling-planner', '{oops']])), DEFAULTS);

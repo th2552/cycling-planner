@@ -1,5 +1,6 @@
 import * as L from '../vendor/leaflet/leaflet.js';
 import { translator } from './i18n.js';
+import { bestEffortStorage } from './storage.js';
 import { LIMITS, loadSettings, saveSettings } from './settings.js';
 import { createRouter, KINDS } from './routing.js';
 import { addSearch, loadHistory, saveHistory } from './history.js';
@@ -23,29 +24,25 @@ const el = (tag, props = {}, ...children) => {
 };
 const get = (url, options) => fetch(url, options);
 
-// Reading `localStorage` can itself throw, so it happens inside the calls that settings.js guards.
-const storage = {
-  getItem: (key) => localStorage.getItem(key),
-  setItem: (key, value) => localStorage.setItem(key, value),
-};
-const readLanguage = () => {
-  try {
-    return storage.getItem('cycling-planner-language');
-  } catch {
-    return null;
-  }
+const storage = bestEffortStorage(() => localStorage);
+const LANGUAGE_KEY = 'cycling-planner-language';
+const NOW = null;
+const VIEW = {
+  idle: () => ({ status: 'idle' }),
+  planning: (abort) => ({ status: 'planning', abort }),
+  ready: (plan) => ({ status: 'ready', plan, rain: null, editing: false }),
 };
 
 const state = {
-  language: readLanguage() ?? (navigator.language.startsWith('zh') ? 'zh' : 'en'),
+  language: storage.getItem(LANGUAGE_KEY) ?? (navigator.language.startsWith('zh') ? 'zh' : 'en'),
   places: { start: null, end: null },
-  departure: null, // null means "now", read when the user presses Plan
+  departure: NOW,
   picking: null,
   locating: { start: null, end: null },
   fullscreen: false,
   history: loadHistory(storage),
-  view: { status: 'idle' }, // idle | planning {abort} | ready {plan, rain, editing}
-  error: null, // a key of the texts in i18n.js
+  view: VIEW.idle(),
+  errorKey: null,
 };
 let t = translator(state.language);
 
@@ -142,7 +139,7 @@ function locate(which) {
   state.locating[which] = request;
   navigator.geolocation.getCurrentPosition(
     ({ coords }) => state.locating[which] === request && setPlace(which, pinned('myLocation', coords.latitude, coords.longitude)),
-    () => state.locating[which] === request && showError('geoFailed'),
+    () => state.locating[which] === request && showErrorInForm('geoFailed'),
     { enableHighAccuracy: true, timeout: 15000 },
   );
 }
@@ -234,20 +231,19 @@ function readSettings() {
 
 function setDeparture(time) {
   state.departure = time;
-  if (time === null) form.elements.departure.value = '';
+  if (time === NOW) form.elements.departure.value = '';
   describeSettings();
 }
 
 function describeSettings() {
   const s = readSettings();
   if (!s) return;
-  const when = state.departure === null ? t('now') : `${day(state.departure)} ${clock(state.departure)}`;
+  const when = state.departure === NOW ? t('now') : `${day(state.departure)} ${clock(state.departure)}`;
   $('#settings-summary').textContent = `${s.speedKmh} km/h · ${t('interval')} ${s.intervalMin} · ${t('break')} ${s.breakMin} · ${when}`;
 }
 
-// The message sits in the form, so full screen ends to show it.
-function showError(code) {
-  state.error = code;
+function showErrorInForm(errorKey) {
+  state.errorKey = errorKey;
   if (state.fullscreen) setFullscreen(false);
   else render();
 }
@@ -262,10 +258,10 @@ async function plan() {
   const settings = readSettings();
   if (!settings) {
     $('details').open = true;
-    return showError('badSettings');
+    return showErrorInForm('badSettings');
   }
   const { start, end } = state.places;
-  if (!start || !end) return showError('needPlaces');
+  if (!start || !end) return showErrorInForm('needPlaces');
   saveSettings(storage, settings);
   state.history = addSearch(state.history, { start, end, settings });
   saveHistory(storage, state.history);
@@ -273,19 +269,19 @@ async function plan() {
   const abort = new AbortController();
   setPicking(null);
   state.locating = { start: null, end: null };
-  state.error = null;
+  state.errorKey = null;
   routeLayer.clearLayers();
-  setView({ status: 'planning', abort });
+  setView(VIEW.planning(abort));
   let next;
   try {
     const { spots } = await parking.catch(() => { throw Object.assign(new Error('parking'), { code: 'parkingFailed' }); });
     const request = { ...settings, start, end, departure: state.departure ?? Date.now() };
-    next = { status: 'ready', plan: await planRide(request, { router, parking: spots, signal: abort.signal }), rain: null, editing: false };
+    next = VIEW.ready(await planRide(request, { router, parking: spots, signal: abort.signal }));
   } catch (error) {
     if (!error.code || error.name === 'AbortError') console.error(error);
     if (abort.signal.aborted) return;
-    setView({ status: 'idle' });
-    showError(typeof error.code === 'string' ? error.code : 'server');
+    setView(VIEW.idle());
+    showErrorInForm(typeof error.code === 'string' ? error.code : 'server');
     return;
   }
   if (abort.signal.aborted) return;
@@ -300,7 +296,7 @@ async function plan() {
 
 function runAgain({ start, end, settings }) {
   fillSettings(settings);
-  setDeparture(null);
+  setDeparture(NOW);
   setPlace('start', start);
   setPlace('end', end);
   plan();
@@ -433,8 +429,8 @@ function render() {
   const button = $('#plan');
   button.disabled = view.status === 'planning';
   button.textContent = t(view.status === 'planning' ? 'planning' : 'plan');
-  $('#error').textContent = state.error ? t(state.error) : '';
-  $('#error').hidden = !state.error;
+  $('#error').textContent = state.errorKey ? t(state.errorKey) : '';
+  $('#error').hidden = !state.errorKey;
   form.hidden = view.status === 'ready' && !view.editing;
   $('#history').hidden = state.history.length === 0;
   $('#history').replaceChildren(...historySections());
@@ -460,18 +456,14 @@ $('#swap').addEventListener('click', () => {
 $('#language').addEventListener('click', () => {
   state.language = state.language === 'zh' ? 'en' : 'zh';
   t = translator(state.language);
-  try {
-    storage.setItem('cycling-planner-language', state.language);
-  } catch {
-    // The choice then lasts until the page is closed.
-  }
+  storage.setItem(LANGUAGE_KEY, state.language);
   render();
   showParkingInfo();
 });
 form.elements.departure.addEventListener('change', (event) => {
-  setDeparture(event.target.value ? fromInput(event.target.value) : null);
+  setDeparture(event.target.value ? fromInput(event.target.value) : NOW);
 });
-$('#now').addEventListener('click', () => setDeparture(null));
+$('#now').addEventListener('click', () => setDeparture(NOW));
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && state.fullscreen) setFullscreen(false);
 });

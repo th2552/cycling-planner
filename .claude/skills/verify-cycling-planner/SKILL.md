@@ -34,7 +34,7 @@ Options: `--url`, `--out`, `--from`, `--to`, `--interval`. The default trip is o
 
 `operation killed by thread-priority-watchdog` means brouter.de is busy. The app retries three times. If a run still fails with "The route server is busy", run it again later.
 
-`ui-regressions.cjs` in the same folder replays interface bugs from earlier reviews with every service mocked. Run it after changing `js/app.js`; it takes about 20 seconds.
+`ui-regressions.cjs` in the same folder replays interface bugs from earlier reviews with every service mocked. It takes `--url` too. Run it after changing `js/app.js`; it takes about 20 seconds.
 
 ## Evidence
 

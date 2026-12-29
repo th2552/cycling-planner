@@ -1,4 +1,3 @@
-// Builds a response in the shape BRouter returns for format=geojson.
 export function brouterResponse(points, segments, trackLength) {
   const micro = (d) => String(Math.round(d * 1e6));
   return {

@@ -1,4 +1,5 @@
 import { validSettings } from './settings.js';
+import { readJson } from './storage.js';
 
 const KEY = 'cycling-planner-history';
 const LIMIT = 3;
@@ -14,18 +15,10 @@ export function addSearch(history, search) {
 }
 
 export function loadHistory(storage) {
-  try {
-    const saved = JSON.parse(storage.getItem(KEY));
-    return Array.isArray(saved) ? saved.filter(validSearch).slice(0, LIMIT) : [];
-  } catch {
-    return [];
-  }
+  const saved = readJson(storage, KEY);
+  return Array.isArray(saved) ? saved.filter(validSearch).slice(0, LIMIT) : [];
 }
 
 export function saveHistory(storage, history) {
-  try {
-    storage.setItem(KEY, JSON.stringify(history));
-  } catch {
-    // Private browsing can refuse storage. The history then lasts until the page is closed.
-  }
+  storage.setItem(KEY, JSON.stringify(history));
 }

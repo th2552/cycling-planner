@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeRoute } from '../js/geo.js';
-import { findCandidates, placeStops, locateStops, buildSchedule } from '../js/stops.js';
+import { findCandidates, placeStops, matchStopsInRidingOrder, buildSchedule } from '../js/stops.js';
 
 const LAT = 1.3;
 const M = 1 / 111194.93;
@@ -63,7 +63,7 @@ test('reports a final leg that is too long when there is no parking at all', () 
 test('stops are located in riding order on a route that passes the same place twice', () => {
   const out = straight(2000).coords;
   const route = makeRoute([...out, ...[...out].reverse().slice(1)], 4000);
-  assert.deepEqual(locateStops(route, [spot(1500), spot(500)]).map(Math.round), [1500, 3500]);
+  assert.deepEqual(matchStopsInRidingOrder(route, [spot(1500), spot(500)]).map(Math.round), [1500, 3500]);
 });
 
 test('total time is riding time plus a break per stop, and long legs are flagged from the final route', () => {

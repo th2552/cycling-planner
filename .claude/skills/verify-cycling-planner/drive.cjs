@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-// Plans a real trip in every mode the way a rider does, checks the result, and saves screenshots, videos and exports.
-// usage: drive.cjs [--url URL] [--out DIR] [--from TEXT] [--to TEXT] [--interval MIN]
 const fs = require('node:fs');
 const path = require('node:path');
 const { parseArgs } = require('node:util');
@@ -152,8 +150,8 @@ async function ride(browser, mode) {
   results.push(...await Promise.all(['a', 'b', 'c'].map((mode) => ride(browser, mode))));
   await browser.close();
   const [a, b, c] = results;
-  // Stops differ between modes, so only rides without stops are comparable.
-  if (results.every((r) => r.stops.length === 0)) check(a.km <= b.km && b.km <= c.km, `distance A ${a.km} <= B ${b.km} <= C ${c.km} km`);
+  const onlyModeDiffers = results.every((r) => r.stops.length === 0);
+  if (onlyModeDiffers) check(a.km <= b.km && b.km <= c.km, `distance A ${a.km} <= B ${b.km} <= C ${c.km} km`);
   check(c.cycleShare >= Math.max(a.cycleShare, b.cycleShare), `C has the highest cycleway share (${a.cycleShare}/${b.cycleShare}/${c.cycleShare}%)`);
   fs.writeFileSync(file('results.json'), JSON.stringify(results, null, 1));
   console.log(failures.length ? `${failures.length} checks failed` : 'All checks passed');

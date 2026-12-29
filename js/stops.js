@@ -23,7 +23,7 @@ export function findCandidates(route, spots, maxDetour) {
         if (best) found.push(best);
         best = null;
       } else if (!best || dist < best.detour) {
-        best = { spot, detour: dist, along: route.cum[i - 1] + t * (route.cum[i] - route.cum[i - 1]) };
+        best = { spot, detour: dist, along: route.riddenAt[i - 1] + t * (route.riddenAt[i] - route.riddenAt[i - 1]) };
       }
     }
     if (best) found.push(best);
@@ -34,21 +34,19 @@ export function findCandidates(route, spots, maxDetour) {
 const better = (a, b) =>
   b.spot.racks - a.spot.racks || Number(b.spot.sheltered) - Number(a.spot.sheltered) || b.along - a.along;
 
-// Distances in metres; `step` is how far the rider goes in one stop interval.
-// The straight-line detour to and from a spot counts towards the gap, because the rider has to cover it.
-export function placeStops(length, step, candidates) {
+export function placeStops(length, metresPerInterval, candidates) {
   const stops = [];
   let from = { along: 0, detour: 0 };
-  const gapTo = (c) => from.detour + (c.along - from.along) + c.detour;
-  while (gapTo({ along: length, detour: 0 }) > step) {
+  const legWithDetours = (c) => from.detour + (c.along - from.along) + c.detour;
+  while (legWithDetours({ along: length, detour: 0 }) > metresPerInterval) {
     const ahead = candidates.filter((c) => c.along > from.along && c.along < length);
-    const inTime = ahead.filter((c) => gapTo(c) <= step && gapTo(c) >= step * EARLIEST_SHARE);
+    const inTime = ahead.filter((c) => legWithDetours(c) <= metresPerInterval && legWithDetours(c) >= metresPerInterval * EARLIEST_SHARE);
     let next;
     if (inTime.length > 0) {
       const latest = Math.max(...inTime.map((c) => c.along));
       next = inTime.filter((c) => c.along >= latest - SAME_PLACE_M).sort(better)[0];
     } else {
-      next = ahead.filter((c) => gapTo(c) > step).sort((a, b) => gapTo(a) - gapTo(b))[0];
+      next = ahead.filter((c) => legWithDetours(c) > metresPerInterval).sort((a, b) => legWithDetours(a) - legWithDetours(b))[0];
     }
     if (!next) return { stops, finalGapTooLong: true };
     stops.push({ ...next, gapTooLong: inTime.length === 0 });
@@ -57,9 +55,7 @@ export function placeStops(length, step, candidates) {
   return { stops, finalGapTooLong: false };
 }
 
-// Finds where the re-routed line passes each stop. Stops keep their order, so a line that
-// passes one place twice is matched by the ordering that brings it closest to every stop.
-export function locateStops(route, spots) {
+export function matchStopsInRidingOrder(route, spots) {
   const n = route.coords.length;
   let cost = new Array(n).fill(0);
   const choice = [];
@@ -78,7 +74,7 @@ export function locateStops(route, spots) {
   let i = cost.indexOf(Math.min(...cost));
   const alongs = [];
   for (let s = spots.length - 1; s >= 0; s--) {
-    alongs[s] = route.cum[i];
+    alongs[s] = route.riddenAt[i];
     i = choice[s][i];
   }
   return alongs;

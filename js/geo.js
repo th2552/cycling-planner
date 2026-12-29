@@ -8,15 +8,17 @@ export function distance(aLon, aLat, bLon, bLat) {
   return 2 * EARTH_M * Math.asin(Math.sqrt(h));
 }
 
-// cum[i] is the metres ridden at coords[i], scaled so that the last entry equals the router's own length.
+function scaleToEndAt(end, metres) {
+  const scale = metres.at(-1) > 0 ? end / metres.at(-1) : 1;
+  return [...metres.slice(0, -1).map((m) => m * scale), end];
+}
+
 export function makeRoute(coords, length) {
-  const cum = [0];
+  const measured = [0];
   for (let i = 1; i < coords.length; i++) {
-    cum.push(cum[i - 1] + distance(...coords[i - 1], ...coords[i]));
+    measured.push(measured[i - 1] + distance(...coords[i - 1], ...coords[i]));
   }
-  const measured = cum.at(-1);
-  const scale = measured > 0 ? length / measured : 1;
-  return { coords, length, cum: [...cum.slice(0, -1).map((m) => m * scale), length] };
+  return { coords, length, riddenAt: scaleToEndAt(length, measured) };
 }
 
 export function nearestOnSegment(lon, lat, [aLon, aLat], [bLon, bLat]) {
@@ -31,9 +33,9 @@ export function nearestOnSegment(lon, lat, [aLon, aLat], [bLon, bLat]) {
 }
 
 export function pointAt(route, along) {
-  const i = Math.max(1, route.cum.findIndex((m) => m >= along));
+  const i = Math.max(1, route.riddenAt.findIndex((m) => m >= along));
   const [a, b] = [route.coords[i - 1], route.coords[i]];
-  const span = route.cum[i] - route.cum[i - 1];
-  const t = span === 0 ? 0 : (along - route.cum[i - 1]) / span;
+  const span = route.riddenAt[i] - route.riddenAt[i - 1];
+  const t = span === 0 ? 0 : (along - route.riddenAt[i - 1]) / span;
   return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
 }
