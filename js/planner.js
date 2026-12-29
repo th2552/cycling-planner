@@ -1,10 +1,21 @@
 import { buildSchedule, findCandidates, matchStopsInRidingOrder, placeStops } from './stops.js';
+import { makeRoute } from './geo.js';
 import { breakdown } from './routing.js';
 
 const REACHABILITY_ATTEMPTS = 5;
 
 const at = ({ lon, lat }) => [lon, lat];
 const warnings = ({ schedule }) => schedule.stops.filter((s) => s.gapTooLong).length + Number(schedule.finalGapTooLong);
+
+function timetable({ route, stops, speedKmh, breakMin, intervalMin }, departure) {
+  const schedule = buildSchedule({ length: route.length, stopAlongs: stops.map((s) => s.along), speedKmh, breakMin, intervalMin, departure });
+  return { departure, schedule, stops: stops.map((stop, i) => ({ ...stop, ...schedule.stops[i] })) };
+}
+
+export function planAt(trip, departure) {
+  const route = { ...makeRoute(trip.route.coords, trip.route.length), parts: trip.route.parts };
+  return { ...trip, route, ...timetable(trip, departure), surface: breakdown(route) };
+}
 
 function straightLineLegs(placed, baseLength) {
   const points = [{ along: 0, detour: 0 }, ...placed, { along: baseLength, detour: 0 }];
@@ -22,7 +33,7 @@ function largestUnplannedExcess(planned, ridden, metresPerInterval) {
 }
 
 export async function planRide(request, { router, parking, signal }) {
-  const { start, end, mode, speedKmh, intervalMin, maxDetourM, breakMin, departure } = request;
+  const { start, end, mode, speedKmh, intervalMin, maxDetourM, departure } = request;
   const base = await router.route([at(start), at(end)], mode, { signal });
   const metresPerInterval = (speedKmh * 1000 * intervalMin) / 60;
   const candidates = findCandidates(base, parking, maxDetourM);
@@ -33,10 +44,9 @@ export async function planRide(request, { router, parking, signal }) {
     const route = spots.length > 0
       ? await router.route([at(start), ...spots.map(at), at(end)], mode, { signal })
       : base;
-    const schedule = buildSchedule({
-      length: route.length, stopAlongs: matchStopsInRidingOrder(route, spots), speedKmh, breakMin, intervalMin, departure,
-    });
-    return { route, schedule, stops: schedule.stops.map((times, i) => ({ ...times, spot: spots[i], detour: chosen[i].detour })) };
+    const alongs = matchStopsInRidingOrder(route, spots);
+    const stops = chosen.map(({ spot, detour }, i) => ({ spot, detour, along: alongs[i] }));
+    return { route, ...timetable({ ...request, route, stops }, departure) };
   }
 
   async function rideReachableStops() {

@@ -81,6 +81,44 @@ async function fullscreenAndHistory(page, before) {
   check(/Next scheduled update: 2 \w+ \d{4}, 02:00/.test(footer), `parking data: ${footer.replace(/\n+/g, ' ')}`);
 }
 
+async function savedRoutes(page, before) {
+  const note = 'Smooth path, bring lights for the underpass';
+  await page.locator('#save').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(700);
+  await page.locator('#save').click();
+  await page.waitForTimeout(700);
+  check(await page.locator('[name=status][value=new]').isChecked(), 'saved: the route starts as New');
+  await page.locator('.modes label:has([value=verified])').click();
+  await page.locator('#notes').pressSequentially(note, { delay: 40 });
+  await page.waitForTimeout(700);
+  await page.screenshot({ path: file('6-saved.png') });
+  const bytes = await page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes('saved:')).map((k) => localStorage[k].length));
+  console.log(`saved: ${bytes[0]} characters for ${before.km} km`);
+
+  await page.reload();
+  const row = page.locator('#saved li').first();
+  await row.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(1200);
+  await page.screenshot({ path: file('7-saved-list.png'), fullPage: true });
+  const text = await row.innerText();
+  check(text.includes('Verified') && text.includes(note), 'saved: state and notes are listed after a reload');
+  let routeRequests = 0;
+  page.on('request', (r) => { if (r.url().includes('brouter')) routeRequests++; });
+  await row.locator('button').first().click();
+  await page.locator('#result .stats').waitFor();
+  await page.waitForTimeout(2500);
+  const km = parseFloat(await page.locator('.stats dd').first().textContent());
+  const stops = await page.locator('.timeline li:has(.pin.stop) button').allTextContents();
+  check(km === before.km && stops.join() === before.stopNames.join() && routeRequests === 0, `saved: opens the same ${km} km and ${stops.length} stops without asking for a new route`);
+  await page.locator('#delete').scrollIntoViewIfNeeded();
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.locator('#delete').click();
+  await page.waitForTimeout(700);
+  await page.reload();
+  await page.locator('#parking-info p').first().waitFor();
+  check(await page.locator('#saved li').count() === 0, 'saved: a deleted route is gone after a reload');
+}
+
 async function ride(browser, mode) {
   const context = await browser.newContext({
     viewport: { width: 380, height: 800 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'en-SG',
@@ -117,7 +155,7 @@ async function ride(browser, mode) {
   const breakMin = 5;
   const result = {
     mode, km: parseFloat(stats[0]), riding: minutes(stats[1]), total: minutes(stats[2]), eta: stats[3],
-    legend, stops, rain: await page.locator('.rain').innerText(),
+    legend, stops, stopNames: await page.locator('.timeline li:has(.pin.stop) button').allTextContents(), rain: await page.locator('.rain').innerText(),
     warnings: await page.locator('.timeline .warn').allTextContents(),
   };
   const exported = { GPX: await exportFile(page, 'GPX') };
@@ -155,7 +193,10 @@ async function ride(browser, mode) {
     await page.locator('.timeline').scrollIntoViewIfNeeded();
     await page.screenshot({ path: file('3-details.png'), fullPage: true });
   }
-  if (mode === 'c') await fullscreenAndHistory(page, result);
+  if (mode === 'c') {
+    await fullscreenAndHistory(page, result);
+    await savedRoutes(page, result);
+  }
   await page.waitForTimeout(800);
   const video = page.video();
   await context.close();

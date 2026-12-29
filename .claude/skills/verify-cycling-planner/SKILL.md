@@ -38,7 +38,7 @@ Options: `--url`, `--out`, `--from`, `--to`, `--interval`. The default trip is o
 
 ## Evidence
 
-`evidence/` holds `1-form.png`, `2-mode-{a,b,c}.png`, `3-details.png`, `4-fullscreen.png`, `5-history.png`, `mode-{a,b,c}.webm`, the GPX and KML files, and `results.json`. Look at the screenshots, because the checks do not judge layout. Git ignores the folder.
+`evidence/` holds `1-form.png`, `2-mode-{a,b,c}.png`, `3-details.png`, `4-fullscreen.png`, `5-history.png`, `6-saved.png`, `7-saved-list.png`, `mode-{a,b,c}.webm`, the GPX and KML files, and `results.json`. Look at the screenshots, because the checks do not judge layout. Git ignores the folder.
 
 ## Cleanup
 

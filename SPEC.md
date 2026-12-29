@@ -134,6 +134,13 @@ Google Maps link export, via points, speed caps/legal-limit warnings, live bike 
 3. DataMall max Dist and the grid call count.
 4. The rain forecast is per area and covers a 2-hour window, not an exact next-hour forecast.
 
+## 14. Saved routes
+Added on 2026-12-29.
+- A planned route can be saved in localStorage: its line, surface, stops and settings, not only the search.
+- State: New (at first) or Verified. Notes: free text. Both can be changed at any time.
+- Opening a saved route shows the same line without a route request. Times and the rain check start from now.
+- A saved route can be deleted, after a confirmation.
+
 ## References
 - LTA DataMall: https://datamall.lta.gov.sg/content/datamall/en/dynamic-data.html
 - DataMall field names (SDK docs): https://landtransportsg.readthedocs.io/en/latest/package/landtransportsg.active_mobility.html

@@ -1,18 +1,19 @@
 // Reading `window.localStorage` can itself throw, so it is reached only inside the guarded calls.
-export const bestEffortStorage = (reach) => ({
-  getItem(key) {
+export const bestEffortStorage = (reach) => {
+  const attempt = (use, failed) => {
     try {
-      return reach().getItem(key);
+      return use(reach());
     } catch {
-      return null;
+      return failed;
     }
-  },
-  setItem(key, value) {
-    try {
-      reach().setItem(key, value);
-    } catch {}
-  },
-});
+  };
+  return {
+    keys: () => attempt((storage) => Object.keys(storage), []),
+    getItem: (key) => attempt((storage) => storage.getItem(key), null),
+    setItem: (key, value) => attempt((storage) => { storage.setItem(key, value); return true; }, false),
+    removeItem: (key) => attempt((storage) => { storage.removeItem(key); return true; }, false),
+  };
+};
 
 export function readJson(storage, key) {
   try {

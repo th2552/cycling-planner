@@ -2,6 +2,8 @@ const EARTH_M = 6371008.8;
 const rad = (deg) => (deg * Math.PI) / 180;
 const M_PER_DEG = rad(1) * EARTH_M;
 
+export const validPlace = (p) => typeof p?.name === 'string' && Number.isFinite(p.lat) && Number.isFinite(p.lon);
+
 export function distance(aLon, aLat, bLon, bLat) {
   const h = Math.sin(rad(bLat - aLat) / 2) ** 2
     + Math.cos(rad(aLat)) * Math.cos(rad(bLat)) * Math.sin(rad(bLon - aLon) / 2) ** 2;

@@ -4,8 +4,9 @@ import { bestEffortStorage } from './storage.js';
 import { LIMITS, loadSettings, saveSettings } from './settings.js';
 import { createRouter, KINDS, RouteError } from './routing.js';
 import { addSearch, loadHistory, saveHistory } from './history.js';
+import { deleteRoute, loadSaved, saveRoute, updateRoute } from './saved.js';
 import { loadParking, nextRefresh } from './parking.js';
-import { planRide } from './planner.js';
+import { planAt, planRide } from './planner.js';
 import { fetchForecast, rainOnRoute } from './weather.js';
 import { matchStations, searchPlaces } from './geocode.js';
 import { fileName, toGpx, toKml } from './export.js';
@@ -31,7 +32,7 @@ const NOW = null;
 const VIEW = {
   idle: () => ({ status: 'idle' }),
   planning: (abort) => ({ status: 'planning', abort }),
-  ready: (plan) => ({ status: 'ready', plan, rain: null, editing: false }),
+  ready: (plan, savedId = null) => ({ status: 'ready', plan, savedId, rain: null, editing: false }),
 };
 
 const state = {
@@ -42,6 +43,8 @@ const state = {
   locating: { start: null, end: null },
   fullscreen: false,
   history: loadHistory(storage),
+  saved: loadSaved(storage),
+  saveFailed: false,
   view: VIEW.idle(),
   errorKey: null,
 };
@@ -280,7 +283,25 @@ function showErrorInForm(errorKey) {
 function setView(view) {
   if (state.view.status === 'planning') state.view.abort.abort();
   state.view = view;
+  state.saveFailed = false;
   render();
+}
+
+async function showRide(view) {
+  setView(view);
+  drawPlan(view.plan);
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  const { route, departure, schedule } = view.plan;
+  view.rain = await fetchForecast(get)
+    .then((forecast) => rainOnRoute(route, { departure, eta: schedule.eta }, forecast))
+    .catch(() => ({ status: 'unavailable' }));
+  if (state.view === view) render();
+}
+
+function leaveForm() {
+  setPicking(null);
+  state.locating = { start: null, end: null };
+  state.errorKey = null;
 }
 
 async function plan() {
@@ -296,9 +317,7 @@ async function plan() {
   saveHistory(storage, state.history);
 
   const abort = new AbortController();
-  setPicking(null);
-  state.locating = { start: null, end: null };
-  state.errorKey = null;
+  leaveForm();
   routeLayer.clearLayers();
   setView(VIEW.planning(abort));
   let next;
@@ -314,21 +333,50 @@ async function plan() {
     return;
   }
   if (abort.signal.aborted) return;
-  setView(next);
-  drawPlan(next.plan);
-  window.scrollTo({ top: 0, behavior: 'smooth' });
-  next.rain = await fetchForecast(get)
-    .then((forecast) => rainOnRoute(next.plan.route, { departure: next.plan.departure, eta: next.plan.schedule.eta }, forecast))
-    .catch(() => ({ status: 'unavailable' }));
-  if (state.view === next) render();
+  await showRide(next);
 }
 
-function runAgain({ start, end, settings }) {
+function fillForm({ start, end }, settings) {
   fillSettings(settings);
   setDeparture(NOW);
   setPlace('start', start);
   setPlace('end', end);
+}
+
+function runAgain(search) {
+  fillForm(search, search.settings);
   plan();
+}
+
+function openSaved({ id, trip }) {
+  fillForm(trip, trip);
+  leaveForm();
+  showRide(VIEW.ready(planAt(trip, Date.now()), id));
+}
+
+const shownSaved = () => state.saved.find((s) => s.id === state.view.savedId);
+
+function showStored(stored) {
+  state.saved = loadSaved(storage);
+  state.saveFailed = !stored;
+  render();
+}
+
+function keepRide() {
+  state.view.savedId = saveRoute(storage, state.view.plan, Date.now());
+  showStored(state.view.savedId !== null);
+}
+
+function relabel(changes) {
+  const stored = updateRoute(storage, state.view.savedId, changes);
+  state.saved = loadSaved(storage);
+  state.saveFailed = !stored && shownSaved() !== undefined;
+  render();
+}
+
+function removeSaved({ id, trip }) {
+  if (!window.confirm(t('confirmDelete', { trip: tripName(trip) }))) return;
+  showStored(deleteRoute(storage, id));
 }
 
 const duration = (min) => {
@@ -395,14 +443,9 @@ function download(plan, extension) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
-function resultSections({ plan, rain, editing }) {
+function overviewSections({ plan, rain, editing }) {
   const { schedule, route } = plan;
   const stat = (label, value) => el('div', {}, el('dt', { textContent: t(label) }), el('dd', { textContent: value }));
-  const exportButton = (extension) => {
-    const button = el('button', { type: 'button', textContent: `${t('export')} ${extension.toUpperCase()}` });
-    button.addEventListener('click', () => download(plan, extension));
-    return button;
-  };
   const edit = el('button', { type: 'button', id: 'edit', textContent: t('edit') });
   edit.addEventListener('click', () => {
     state.view.editing = true;
@@ -410,15 +453,25 @@ function resultSections({ plan, rain, editing }) {
     inputs.start.focus();
   });
   const trip = el('div', { className: 'trip' }, el('div', {},
-    el('b', { textContent: `${plan.start.name} → ${plan.end.name}` }),
+    el('b', { textContent: tripName(plan) }),
     el('small', { textContent: `${modeName(plan.mode)} · ${plan.speedKmh} km/h` })), edit);
-  const noStops = schedule.finalGapTooLong ? 'noParking' : 'noStops';
   return [
     editing ? '' : trip,
     el('dl', { className: 'stats' },
-      stat('distance', `${(route.length / 1000).toFixed(1)} km`), stat('riding', duration(schedule.ridingMin)),
+      stat('distance', `${km(route)} km`), stat('riding', duration(schedule.ridingMin)),
       stat('total', duration(schedule.totalMin)), stat('eta', clock(schedule.eta))),
     rainBanner(rain),
+  ];
+}
+
+function detailSections(plan) {
+  const exportButton = (extension) => {
+    const button = el('button', { type: 'button', textContent: `${t('export')} ${extension.toUpperCase()}` });
+    button.addEventListener('click', () => download(plan, extension));
+    return button;
+  };
+  const noStops = plan.schedule.finalGapTooLong ? 'noParking' : 'noStops';
+  return [
     ...surfaceSection(plan.surface),
     el('h2', { textContent: t('stops') }),
     plan.stops.length === 0 ? el('p', { className: 'note', textContent: t(noStops) }) : '',
@@ -430,13 +483,48 @@ function resultSections({ plan, rain, editing }) {
 }
 
 const modeName = (mode) => t(`mode${mode.toUpperCase()}`);
+const statusName = (status) => t(`status${status[0].toUpperCase()}${status.slice(1)}`);
+const tripName = ({ start, end }) => `${start.name} → ${end.name}`;
+const km = (route) => (route.length / 1000).toFixed(1);
+
+function savedSections() {
+  return [
+    el('h2', { textContent: t('saved') }),
+    el('ul', {}, ...state.saved.map((saved) => {
+      const { trip, status, notes, savedAt } = saved;
+      const open = el('button', { type: 'button' },
+        el('b', { textContent: tripName(trip) }),
+        el('span', { className: `status ${status}`, textContent: statusName(status) }),
+        el('small', { textContent: t('savedMeta', { mode: modeName(trip.mode), km: km(trip.route), day: longDay(savedAt, state.language) }) }),
+        notes.trim() ? el('span', { className: 'note', textContent: notes }) : '');
+      open.addEventListener('click', () => openSaved(saved));
+      const remove = el('button', { type: 'button', className: 'delete', textContent: t('deleteSaved') });
+      remove.setAttribute('aria-label', t('deleteTrip', { trip: tripName(trip) }));
+      remove.addEventListener('click', () => removeSaved(saved));
+      return el('li', {}, open, remove);
+    })),
+    el('p', { className: 'note', textContent: t('savedHere') }),
+  ];
+}
+
+function renderLabels() {
+  const saved = shownSaved();
+  $('#save').hidden = Boolean(saved);
+  $('#labels').hidden = !saved;
+  $('#save-error').hidden = !state.saveFailed;
+  $('#save-error').textContent = state.saveFailed ? t('saveFailed') : '';
+  if (!saved) return;
+  for (const radio of $$('[name=status]')) radio.checked = radio.value === saved.status;
+  const notes = $('#notes');
+  if (document.activeElement !== notes) notes.value = saved.notes;
+}
 
 function historySections() {
   return [
     el('h2', { textContent: t('history') }),
     el('ul', {}, ...state.history.map((search) => {
       const button = el('button', { type: 'button' },
-        el('b', { textContent: `${search.start.name} → ${search.end.name}` }),
+        el('b', { textContent: tripName(search) }),
         el('small', { textContent: t('historyMeta', { ...search.settings, mode: modeName(search.settings.mode) }) }));
       button.addEventListener('click', () => runAgain(search));
       return el('li', {}, button);
@@ -462,13 +550,17 @@ function render() {
   $('#error').textContent = state.errorKey ? t(state.errorKey) : '';
   $('#error').hidden = !state.errorKey;
   form.hidden = view.status === 'ready' && !view.editing;
+  $('#saved').hidden = state.saved.length === 0;
+  $('#saved').replaceChildren(...savedSections());
   $('#history').hidden = state.history.length === 0;
   $('#history').replaceChildren(...historySections());
   const fullscreen = $('#fullscreen');
   fullscreen.title = t(state.fullscreen ? 'exitFullscreen' : 'fullscreen');
   fullscreen.setAttribute('aria-label', fullscreen.title);
   $('#result').hidden = view.status !== 'ready';
-  $('#result').replaceChildren(...(view.status === 'ready' ? resultSections(view) : []));
+  $('#overview').replaceChildren(...(view.status === 'ready' ? overviewSections(view) : []));
+  $('#details').replaceChildren(...(view.status === 'ready' ? detailSections(view.plan) : []));
+  renderLabels();
 }
 
 setUpSearch('start');
@@ -490,6 +582,12 @@ $('#language').addEventListener('click', () => {
   render();
   showParkingInfo();
 });
+$('#save').addEventListener('click', keepRide);
+$('#delete').addEventListener('click', () => removeSaved(shownSaved()));
+$('#notes').addEventListener('input', ({ target }) => relabel({ notes: target.value }));
+for (const radio of $$('[name=status]')) {
+  radio.addEventListener('change', () => relabel({ status: radio.value }));
+}
 form.elements.departure.addEventListener('change', (event) => {
   setDeparture(event.target.value ? fromInput(event.target.value) : NOW);
 });
@@ -500,6 +598,7 @@ document.addEventListener('keydown', (event) => {
 form.addEventListener('input', describeSettings);
 window.addEventListener('storage', () => {
   state.history = loadHistory(storage);
+  state.saved = loadSaved(storage);
   render();
 });
 form.addEventListener('submit', (event) => {

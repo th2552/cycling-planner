@@ -182,6 +182,71 @@ const pinsVisible = (page) => page.evaluate(() => {
   await page.locator('#language').click();
   check(/^点击地图/.test(await page.locator('#pick-hint span').textContent()), 'the hint on the map follows the language');
 
+  const saveRide = async (page) => {
+    await rerun(page);
+    await page.locator('#save').click();
+  };
+  const reopen = async (page) => {
+    await page.reload();
+    await page.locator('#saved li button').first().click();
+    await page.locator('#result .stats').waitFor();
+  };
+  page = await open(browser, [west]);
+  await saveRide(page);
+  check(await page.locator('[name=status][value=new]').isChecked(), 'a route just saved is new');
+  await page.locator('.modes label:has([value=verified])').click();
+  await page.locator('#notes').pressSequentially('Stairs at the <b>bridge</b>');
+  await page.context().route(/brouter\.de/, (r) => r.abort());
+  await reopen(page);
+  check(await page.locator('[name=status][value=verified]').isChecked() && await page.locator('#notes').inputValue() === 'Stairs at the <b>bridge</b>', 'state and notes are there after a reload');
+  check(await page.locator('.leaflet-overlay-pane path').count() > 0 && await page.locator('.stats dd').first().textContent() === '20.0 km', 'a saved route opens without the route server');
+  check(await page.locator('#start').inputValue() === 'Boon Lay' && await page.locator('#end').inputValue() === 'Lakeside', 'opening a saved route fills the form for later changes');
+
+  page = await open(browser, [west], { forecast });
+  let answerForecast;
+  const asked = new Promise((resolve) => { answerForecast = resolve; });
+  await page.context().route(/two-hr-forecast/, async (r) => { await asked; await r.fulfill({ headers: cors, json: forecast }); });
+  await saveRide(page);
+  await page.locator('#notes').pressSequentially('half a ');
+  answerForecast();
+  await page.locator('.rain').waitFor();
+  await page.keyboard.type('note');
+  check(await page.locator('#notes').inputValue() === 'half a note', 'the rain answer does not interrupt typing a note');
+
+  page = await open(browser, [west]);
+  await saveRide(page);
+  page.once('dialog', (d) => d.dismiss());
+  await page.locator('#delete').click();
+  check(await page.locator('#labels').isVisible(), 'cancelling a delete keeps the route');
+  page.once('dialog', (d) => d.accept());
+  await page.locator('#delete').click();
+  check(await page.locator('#save').isVisible() && await page.locator('#result .stats').isVisible(), 'a deleted route stays on screen and can be saved again');
+  await page.reload();
+  check(await page.locator('#saved li').count() === 0, 'a deleted route is gone after a reload');
+
+  page = await open(browser, [west]);
+  await rerun(page);
+  await page.locator('#save').waitFor();
+  await page.evaluate(() => { Storage.prototype.setItem = () => { throw new Error('QuotaExceededError'); }; });
+  await page.locator('#save').click();
+  check(await page.locator('#save-error').isVisible() && await page.locator('#save').isVisible(), 'a full browser storage is reported and the route is not shown as saved');
+
+  page = await open(browser, [west]);
+  await saveRide(page);
+  const second = await page.context().newPage();
+  await second.goto(args.url);
+  second.once('dialog', (d) => d.accept());
+  await second.locator('#saved .delete').click();
+  await page.locator('#save').waitFor();
+  check(!(await page.locator('#labels').isVisible()), 'a route deleted in another tab can be saved again here');
+
+  const nasty = 'x'.repeat(300);
+  page = await open(browser, [{ ...west, start: place('A very long starting place name in Boon Lay Way', 1.3386, 103.706) }], { language: 'zh-CN' });
+  await saveRide(page);
+  await page.locator('#notes').fill(`${nasty}\n第二行`);
+  await page.locator('#edit').click();
+  check(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), 'long notes do not overflow the phone');
+
   await browser.close();
   process.exit(failed ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -1,10 +1,10 @@
+import { validPlace } from './geo.js';
 import { validSettings } from './settings.js';
 import { readJson } from './storage.js';
 
 const KEY = 'cycling-planner-history';
 const LIMIT = 3;
 
-const validPlace = (p) => typeof p?.name === 'string' && Number.isFinite(p.lat) && Number.isFinite(p.lon);
 const validSearch = (s) => validPlace(s?.start) && validPlace(s.end) && validSettings(s.settings);
 
 const identity = ({ start, end, settings }) =>
