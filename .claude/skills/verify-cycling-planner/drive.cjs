@@ -35,6 +35,36 @@ async function pickPlace(page, id, text) {
   await page.waitForTimeout(600);
 }
 
+async function fullscreenAndHistory(page, before) {
+  const mapFillsScreen = () => page.evaluate(() => {
+    const r = document.querySelector('#map').getBoundingClientRect();
+    return r.top === 0 && r.left === 0 && r.width === innerWidth && r.height === innerHeight;
+  });
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.waitForTimeout(500);
+  await page.locator('#fullscreen').click();
+  await page.waitForTimeout(2000);
+  check(await mapFillsScreen(), 'fullscreen: the map fills the screen');
+  await page.screenshot({ path: file('4-fullscreen.png') });
+  await page.locator('#fullscreen').click();
+  await page.waitForTimeout(700);
+  check(!(await mapFillsScreen()), 'fullscreen: the same button brings the page back');
+
+  await page.reload();
+  const recent = page.locator('#history button').first();
+  await recent.waitFor();
+  await recent.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(1200);
+  await page.screenshot({ path: file('5-history.png'), fullPage: true });
+  await recent.click();
+  await page.locator('#result .stats, #error:not([hidden])').first().waitFor({ timeout: 60000 });
+  await page.waitForTimeout(2500);
+  const km = parseFloat(await page.locator('.stats dd').first().textContent().catch(() => '0'));
+  check(km === before.km, `history: after a reload, one tap plans the same ${before.km} km trip again (${km} km)`);
+  const footer = await page.locator('#parking-info').innerText();
+  check(/Next scheduled update: 2 \w+ \d{4}, 02:00/.test(footer), `parking data: ${footer.replace(/\n+/g, ' ')}`);
+}
+
 async function ride(browser, mode) {
   const context = await browser.newContext({
     viewport: { width: 380, height: 800 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'en-SG',
@@ -108,6 +138,7 @@ async function ride(browser, mode) {
     await page.locator('.timeline').scrollIntoViewIfNeeded();
     await page.screenshot({ path: file('3-details.png'), fullPage: true });
   }
+  if (mode === 'c') await fullscreenAndHistory(page, result);
   await page.waitForTimeout(800);
   const video = page.video();
   await context.close();

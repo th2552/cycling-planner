@@ -1,9 +1,11 @@
+import http.client
 import json
 import random
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import fetch_parking as fp
@@ -51,6 +53,27 @@ class DataMallTest(unittest.TestCase):
 
     def test_shrinks_the_radius_when_paging_does_not_work(self):
         self.assertEqual(fp.usable_radius(FakeDataMall(scatter(3000), honours_skip=False)), 2)
+
+
+class HttpTest(unittest.TestCase):
+    def test_retries_a_connection_that_breaks_while_reading(self):
+        replies = [TimeoutError(), http.client.IncompleteRead(b"x"), ConnectionResetError(), b"ok"]
+
+        class Reply:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def read(self):
+                reply = replies.pop(0)
+                if isinstance(reply, Exception):
+                    raise reply
+                return reply
+
+        with mock.patch("urllib.request.urlopen", lambda *_, **__: Reply()), mock.patch("time.sleep"):
+            self.assertEqual(fp.http_get("https://example.test"), b"ok")
 
 
 class CollectTest(unittest.TestCase):

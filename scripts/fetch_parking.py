@@ -1,4 +1,5 @@
 """Builds data/parking.json from LTA DataMall, or from the older data.gov.sg file when DataMall is unusable."""
+import http.client
 import json
 import math
 import os
@@ -8,11 +9,12 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 DATAMALL = "https://datamall2.mytransport.sg/ltaodataservice/BicycleParkingv2"
 STATIC = "https://api-open.data.gov.sg/v1/public/api/datasets/d_937424cca6d1617288a82a7aeb89f76d/poll-download"
+SINGAPORE_TIME = timezone(timedelta(hours=8))
 OUTPUT = Path(__file__).resolve().parent.parent / "data" / "parking.json"
 
 SOUTH, NORTH, WEST, EAST = 1.16, 1.48, 103.60, 104.10
@@ -45,7 +47,7 @@ def http_get(url, headers=None, attempts=4):
         except urllib.error.HTTPError as e:
             if e.code != 429 and e.code < 500 or attempt == attempts - 1:
                 raise
-        except urllib.error.URLError:
+        except (OSError, http.client.HTTPException):
             if attempt == attempts - 1:
                 raise
         time.sleep(5 * 2**attempt)
@@ -122,7 +124,7 @@ def collect(key, datamall=from_datamall, static=from_static):
     if key:
         try:
             return "LTA DataMall", dedupe(datamall(key))
-        except (urllib.error.URLError, ValueError, KeyError) as e:
+        except (OSError, http.client.HTTPException, ValueError, KeyError) as e:
             print(f"::warning::DataMall failed ({type(e).__name__}: {e}). Using the data.gov.sg file.")
     else:
         print("::warning::LTA_DATAMALL_KEY is not set. Using the data.gov.sg file.")
@@ -137,7 +139,7 @@ def save(source, rows, path=OUTPUT, today=None):
     if old.get("rows") == rows:
         print("No change")
         return False
-    head = json.dumps({"source": source, "updated": str(today or date.today()), "fields": FIELDS})[:-1]
+    head = json.dumps({"source": source, "updated": str(today or datetime.now(SINGAPORE_TIME).date()), "fields": FIELDS})[:-1]
     body = ",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in rows)
     path.write_text(f'{head}, "rows": [\n{body}\n]}}\n')
     print(f"Wrote {len(rows)} spots from {source}")

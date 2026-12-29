@@ -2,7 +2,7 @@
 
 ## Sub-features
 
-Place search, map tap, current location, swap, three modes, ride settings, rain banner, surface bar, language switch.
+Place search, map tap, current location, swap, three modes, ride settings, rain banner, surface bar, language switch, full screen map, the last three searches.
 
 ## How to get to it (user POV)
 
@@ -14,6 +14,8 @@ Type in `#start` or `#end`, then click `#start-list [role=option]`. Pick a mode 
 
 ## Gotchas
 
+- `#fullscreen` makes the map fill the page. It does not use the browser's Fullscreen API, which iPhone lacks for maps.
+- A search joins `#history` when planning starts, so it can be repeated after a server error. Running it again uses the current time as departure.
 - Changing the text of a place clears the chosen place until an option is picked.
 - Stations come from `data/stations.json`. Other places come from Photon, which sometimes drops connections.
 - The rain check covers about two hours, so a later departure shows that it does not apply.

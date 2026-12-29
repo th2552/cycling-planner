@@ -1,5 +1,5 @@
 const SEARCH_URL = 'https://photon.komoot.io/api/';
-const SINGAPORE = '103.59,1.15,104.1,1.48';
+const SINGAPORE_BOX = '103.59,1.15,104.1,1.48';
 const GENERIC = new Set(['mrt', 'lrt', 'station']);
 
 const words = (text) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -13,7 +13,7 @@ export function matchStations(stations, text) {
 }
 
 export async function searchPlaces(text, fetch, signal) {
-  const url = `${SEARCH_URL}?${new URLSearchParams({ q: text, bbox: SINGAPORE, limit: '6' })}`;
+  const url = `${SEARCH_URL}?${new URLSearchParams({ q: text, bbox: SINGAPORE_BOX, limit: '6' })}`;
   const attempt = () => fetch(url, { signal });
   const response = await attempt().catch((error) => {
     if (signal?.aborted) throw error;
