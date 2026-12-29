@@ -109,3 +109,32 @@ test('a rejected profile is reported as a server problem', async () => {
   const router = createRouter({ ...profiles, fetch: async () => jsonReply({ profileid: 'custom_1', error: 'Profile error: x' }) });
   await assert.rejects(router.route([[103.8, 1.3], [103.81, 1.31]], 'c'), (e) => e.code === 'server');
 });
+
+test('signalled and zebra crossings mapped only as a point are counted once each', () => {
+  const signal = 'highway=crossing crossing=traffic_signals';
+  const crossings = (...segments) => breakdown(parseRoute(brouterResponse(
+    Array.from({ length: segments.length + 1 }, (_, i) => [103.8 + i / 1000, 1.3]),
+    segments.map(([distance, tags, nodeTags], i) => ({ end: i + 1, distance, tags, nodeTags })),
+  ))).crossings;
+  assert.equal(crossings([200, 'highway=cycleway', signal], [100, 'highway=cycleway', 'highway=crossing crossing=zebra'], [50, 'highway=cycleway']), 2);
+  assert.equal(crossings([200, 'highway=cycleway', signal], [8, 'highway=cycleway', signal], [50, 'highway=cycleway']), 1, 'two carriageways of one road');
+  assert.equal(crossings([200, 'highway=cycleway', signal], [8, 'highway=footway footway=crossing'], [50, 'highway=cycleway']), 1, 'point and way of one crossing');
+  assert.equal(crossings([200, 'highway=cycleway', 'highway=crossing crossing=unmarked'], [50, 'highway=cycleway']), 0, 'a driveway');
+  assert.equal(crossings([200, 'highway=residential', signal], [50, 'highway=residential']), 0, 'riding along the road past a crossing');
+});
+
+test('a profile that cannot be fetched is reported as a connection problem', async () => {
+  const router = createRouter({ fetch: async () => jsonReply({}), loadProfile: async () => { throw new TypeError('failed to fetch'); } });
+  await assert.rejects(router.route([[103.8, 1.3], [103.81, 1.31]], 'c'), (e) => e.code === 'offline');
+});
+
+test('a route failure names the waypoint that cannot be reached', async () => {
+  const failing = (text) => createRouter({
+    ...profiles, fetch: async (url, o) => (o?.method === 'POST' ? jsonReply({ profileid: 'x' }) : jsonReply(text, 400)),
+  }).route([[103.8, 1.3], [103.81, 1.31]], 'c');
+  const waypoint = (n) => (e) => e.code === 'noRoute' && e.waypoint === n;
+  await assert.rejects(failing('target island detected for section 5'), waypoint(6));
+  await assert.rejects(failing('start island detected for section 2'), waypoint(2));
+  await assert.rejects(failing('via3-position not mapped in existing datafile'), waypoint(3));
+  await assert.rejects(failing('no track found at pass=0'), waypoint(undefined));
+});

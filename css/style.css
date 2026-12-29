@@ -8,7 +8,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; color: var(--ink); background: var(--paper); }
-button, input { font: inherit; color: inherit; }
+button, input, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 3px solid #7cc4a3; outline-offset: 1px; }
 
@@ -63,7 +63,7 @@ summary small { display: block; color: var(--muted); padding-left: 17px; }
 .trip b { display: block; font-size: .9375rem; font-weight: 600; line-height: 1.3; }
 .trip small { color: var(--muted); }
 
-.stats { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 8px; margin: 16px 0 0; }
+.stats { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 12px; margin: 16px 0 0; }
 .stats dt { font-size: .8125rem; color: var(--muted); }
 .stats dd { margin: 0; font-size: 1.125rem; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rain { margin-top: 16px; padding: 10px 12px; border-radius: 10px; background: var(--wash); font-size: .9375rem; }
@@ -95,14 +95,31 @@ summary small { display: block; color: var(--muted); padding-left: 17px; }
 .exports button:hover { background: #e4f2ea; }
 footer { margin-top: 24px; font-size: .8125rem; color: var(--muted); }
 
-#history h2 { margin-top: 20px; }
-#history ul { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-#history li + li { border-top: 1px solid var(--line); }
-#history button { width: 100%; padding: 10px 12px; border: 0; background: var(--paper); text-align: left; }
-#history button:hover { background: #e4f2ea; }
-#history button:focus-visible { outline-offset: -3px; }
-#history b { display: block; font-size: .9375rem; font-weight: 600; line-height: 1.3; }
-#history small { color: var(--muted); }
+.trips h2 { margin-top: 20px; }
+.trips ul { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.trips li + li { border-top: 1px solid var(--line); }
+.trips li > button:first-child { width: 100%; padding: 10px 12px; border: 0; background: var(--paper); text-align: left; }
+.trips li > button:first-child:hover { background: #e4f2ea; }
+.trips li > button:focus-visible { outline-offset: -3px; }
+.trips b { display: block; font-size: .9375rem; font-weight: 600; line-height: 1.3; }
+.trips small { color: var(--muted); }
+#saved li { display: grid; grid-template-columns: 1fr auto; }
+#saved li .note { display: block; margin: 4px 0 0; color: var(--ink); white-space: pre-line; overflow-wrap: anywhere; }
+.status { display: inline-block; margin-right: 6px; padding: 0 7px; border-radius: 6px; background: var(--wash); font-size: .8125rem; font-weight: 600; }
+.status.verified { background: #e4f2ea; color: var(--brand-dark); }
+.delete { min-height: 44px; padding: 0 12px; border: 0; background: none; color: #a52a18; font-size: .875rem; }
+.delete:hover { text-decoration: underline; }
+
+#keep { margin-top: 16px; }
+#save { width: 100%; min-height: 46px; border: 1px solid var(--brand); border-radius: 10px; background: var(--paper); color: var(--brand-dark); font-weight: 600; }
+#save:hover { background: #e4f2ea; }
+#labels { padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+#labels .modes { margin: 0 0 12px; grid-template-columns: 1fr 1fr; }
+#labels .modes span { min-height: 44px; }
+#labels > label { display: block; margin-bottom: 4px; font-size: .8125rem; color: var(--muted); }
+#notes { display: block; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; resize: vertical; }
+#labels .delete { margin: 4px 0 -8px -12px; }
+#save-error { margin: 8px 0 0; color: #a52a18; }
 footer p { margin: 0 0 4px; }
 
 #fullscreen { width: 34px; height: 34px; padding: 0; border: 2px solid #0003; border-radius: 4px; background: #fff no-repeat center / 18px url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5'><path d='M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6'/></svg>"); background-clip: padding-box; }

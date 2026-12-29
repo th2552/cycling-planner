@@ -1,3 +1,5 @@
+import { readJson } from './storage.js';
+
 const KEY = 'cycling-planner';
 
 export const DEFAULTS = { mode: 'c', speedKmh: 10, intervalMin: 30, maxDetourM: 150, breakMin: 5 };
@@ -11,19 +13,10 @@ const valid = {
 export const validSettings = (settings) => Object.keys(DEFAULTS).every((key) => valid[key](settings?.[key]));
 
 export function loadSettings(storage) {
-  let saved = {};
-  try {
-    saved = JSON.parse(storage.getItem(KEY)) ?? {};
-  } catch {
-    return { ...DEFAULTS };
-  }
+  const saved = readJson(storage, KEY) ?? {};
   return Object.fromEntries(Object.entries(DEFAULTS).map(([key, fallback]) => [key, valid[key](saved[key]) ? saved[key] : fallback]));
 }
 
 export function saveSettings(storage, settings) {
-  try {
-    storage.setItem(KEY, JSON.stringify(settings));
-  } catch {
-    // Private browsing can refuse storage. The app works without it.
-  }
+  storage.setItem(KEY, JSON.stringify(settings));
 }

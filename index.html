@@ -58,10 +58,28 @@
 
     <button type="submit" id="plan" data-t="plan"></button>
     <p id="error" role="alert" hidden></p>
-    <section id="history" hidden></section>
+    <section id="saved" class="trips" hidden></section>
+    <section id="history" class="trips" hidden></section>
   </form>
 
-  <section id="result" aria-live="polite" hidden></section>
+  <section id="result" hidden>
+    <div id="overview" aria-live="polite"></div>
+    <section id="keep">
+      <button type="button" id="save" data-t="save"></button>
+      <div id="labels">
+        <fieldset class="modes">
+          <legend data-t="status"></legend>
+          <label><input type="radio" name="status" value="new"><span data-t="statusNew"></span></label>
+          <label><input type="radio" name="status" value="verified"><span data-t="statusVerified"></span></label>
+        </fieldset>
+        <label for="notes" data-t="notes"></label>
+        <textarea id="notes" rows="3" data-placeholder="notesPlaceholder"></textarea>
+        <button type="button" id="delete" class="delete" data-t="deleteSaved"></button>
+      </div>
+      <p id="save-error" role="alert" hidden></p>
+    </section>
+    <div id="details" aria-live="polite"></div>
+  </section>
   <footer id="parking-info"></footer>
 </main>
 </body>

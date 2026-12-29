@@ -1,10 +1,12 @@
 import * as L from '../vendor/leaflet/leaflet.js';
 import { translator } from './i18n.js';
+import { bestEffortStorage } from './storage.js';
 import { LIMITS, loadSettings, saveSettings } from './settings.js';
-import { createRouter, KINDS } from './routing.js';
+import { createRouter, KINDS, RouteError } from './routing.js';
 import { addSearch, loadHistory, saveHistory } from './history.js';
+import { deleteRoute, loadSaved, saveRoute, updateRoute } from './saved.js';
 import { loadParking, nextRefresh } from './parking.js';
-import { planRide } from './planner.js';
+import { planAt, planRide } from './planner.js';
 import { fetchForecast, rainOnRoute } from './weather.js';
 import { matchStations, searchPlaces } from './geocode.js';
 import { fileName, toGpx, toKml } from './export.js';
@@ -12,6 +14,7 @@ import { clock, day, fromInput, longDay } from './time.js';
 
 const SINGAPORE = [[1.2, 103.6], [1.48, 104.05]];
 const SEARCH_DELAY_MS = 300;
+const DOUBLE_TAP_MS = 300;
 const COLOURS = { cycle: '#0a7d4b', foot: '#e0a100', service: '#7b6fd0', road: '#d2452f', steps: '#7a3b1d' };
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -23,35 +26,37 @@ const el = (tag, props = {}, ...children) => {
 };
 const get = (url, options) => fetch(url, options);
 
-// Reading `localStorage` can itself throw, so it happens inside the calls that settings.js guards.
-const storage = {
-  getItem: (key) => localStorage.getItem(key),
-  setItem: (key, value) => localStorage.setItem(key, value),
-};
-const readLanguage = () => {
-  try {
-    return storage.getItem('cycling-planner-language');
-  } catch {
-    return null;
-  }
+const storage = bestEffortStorage(() => localStorage);
+const LANGUAGE_KEY = 'cycling-planner-language';
+const NOW = null;
+const VIEW = {
+  idle: () => ({ status: 'idle' }),
+  planning: (abort) => ({ status: 'planning', abort }),
+  ready: (plan, savedId = null) => ({ status: 'ready', plan, savedId, unsavedNotes: null, storeErrorKey: null, rain: null, editing: false }),
 };
 
 const state = {
-  language: readLanguage() ?? (navigator.language.startsWith('zh') ? 'zh' : 'en'),
+  language: storage.getItem(LANGUAGE_KEY) ?? (navigator.language.startsWith('zh') ? 'zh' : 'en'),
   places: { start: null, end: null },
-  departure: null, // null means "now", read when the user presses Plan
+  departure: NOW,
   picking: null,
   locating: { start: null, end: null },
   fullscreen: false,
   history: loadHistory(storage),
-  view: { status: 'idle' }, // idle | planning {abort} | ready {plan, rain, editing}
-  error: null, // a key of the texts in i18n.js
+  saved: loadSaved(storage) ?? [],
+  view: VIEW.idle(),
+  errorKey: null,
 };
 let t = translator(state.language);
 
 const form = $('#form');
 const inputs = { start: $('#start'), end: $('#end') };
-const router = createRouter({ fetch: get, loadProfile: async (mode) => (await get(`profiles/mode-${mode}.brf`)).text() });
+async function loadProfile(mode) {
+  const response = await get(`profiles/mode-${mode}.brf`);
+  if (!response.ok) throw new RouteError('server', `profile ${response.status}`);
+  return response.text();
+}
+const router = createRouter({ fetch: get, loadProfile });
 const parking = loadParking(get);
 parking.catch(() => {});
 const stations = get('data/stations.json').then((response) => response.json()).catch(() => []);
@@ -59,7 +64,7 @@ const stations = get('data/stations.json').then((response) => response.json()).c
 const map = L.map('map', { zoomControl: false }).fitBounds(SINGAPORE);
 L.control.zoom({ position: 'topright' }).addTo(map);
 L.tileLayer('https://www.onemap.gov.sg/maps/tiles/Default/{z}/{x}/{y}.png', {
-  minZoom: 11, maxZoom: 19, detectRetina: true,
+  minZoom: 10, maxZoom: 19, detectRetina: true,
   attribution: '<img src="https://www.onemap.gov.sg/web-assets/images/logo/om_logo.png" alt=""/> <a href="https://www.onemap.gov.sg/" target="_blank" rel="noopener">OneMap</a> &copy; contributors | <a href="https://www.sla.gov.sg/" target="_blank" rel="noopener">Singapore Land Authority</a> | Routes: BRouter, search: Photon, &copy; OpenStreetMap contributors',
 }).addTo(map);
 const FullscreenButton = L.Control.extend({
@@ -118,23 +123,37 @@ function setPlace(which, place) {
   else if (place) map.setView([place.lat, place.lon], 16);
 }
 
+const describePicking = () => {
+  if (state.picking) $('#pick-hint span').textContent = t('pickHint', { which: t(state.picking) });
+};
+
 function setPicking(which) {
   state.picking = which;
   document.body.classList.toggle('picking', which !== null);
   $('#pick-hint').hidden = which === null;
   if (which) {
-    $('#pick-hint span').textContent = t('pickHint', { which: t(which) });
+    describePicking();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 }
 
 const pinned = (label, lat, lon) => ({ name: `${t(label)} (${lat.toFixed(5)}, ${lon.toFixed(5)})`, lat, lon });
 
-map.on('click', ({ latlng }) => {
+function placeOnMap(latlng) {
   const which = state.picking ?? Object.keys(state.places).find((w) => state.places[w] === null);
   if (!which) return;
   setPicking(null);
   setPlace(which, pinned('droppedPin', latlng.lat, latlng.lng));
+}
+
+let pendingTap = null;
+map.on('click', ({ latlng }) => {
+  const isDoubleTap = pendingTap !== null;
+  clearTimeout(pendingTap);
+  pendingTap = isDoubleTap ? null : setTimeout(() => {
+    pendingTap = null;
+    placeOnMap(latlng);
+  }, DOUBLE_TAP_MS);
 });
 
 function locate(which) {
@@ -142,7 +161,7 @@ function locate(which) {
   state.locating[which] = request;
   navigator.geolocation.getCurrentPosition(
     ({ coords }) => state.locating[which] === request && setPlace(which, pinned('myLocation', coords.latitude, coords.longitude)),
-    () => state.locating[which] === request && showError('geoFailed'),
+    () => state.locating[which] === request && showErrorInForm('geoFailed'),
     { enableHighAccuracy: true, timeout: 15000 },
   );
 }
@@ -189,13 +208,19 @@ function setUpSearch(which) {
     }
   };
 
-  input.addEventListener('input', () => {
+  const searchSoon = () => {
     close();
-    state.places[which] = null;
-    drawPlaces();
     const text = input.value.trim();
-    if (text.length >= 2) timer = setTimeout(search, SEARCH_DELAY_MS, text);
+    if (state.places[which] === null && text.length >= 2) timer = setTimeout(search, SEARCH_DELAY_MS, text);
+  };
+
+  input.addEventListener('input', () => {
+    state.places[which] = null;
+    state.locating[which] = null;
+    drawPlaces();
+    searchSoon();
   });
+  input.addEventListener('focus', searchSoon);
   input.addEventListener('blur', close);
   input.addEventListener('keydown', (event) => {
     const options = $$('[role=option]', list);
@@ -229,25 +254,27 @@ function readSettings() {
     settings[key] = value;
     ok &&= valid;
   }
+  const validDeparture = !Number.isNaN(state.departure);
+  form.elements.departure.setAttribute('aria-invalid', String(!validDeparture));
+  ok &&= validDeparture;
   return ok ? settings : null;
 }
 
 function setDeparture(time) {
   state.departure = time;
-  if (time === null) form.elements.departure.value = '';
+  if (time === NOW) form.elements.departure.value = '';
   describeSettings();
 }
 
 function describeSettings() {
   const s = readSettings();
   if (!s) return;
-  const when = state.departure === null ? t('now') : `${day(state.departure)} ${clock(state.departure)}`;
+  const when = state.departure === NOW ? t('now') : `${day(state.departure)} ${clock(state.departure)}`;
   $('#settings-summary').textContent = `${s.speedKmh} km/h · ${t('interval')} ${s.intervalMin} · ${t('break')} ${s.breakMin} · ${when}`;
 }
 
-// The message sits in the form, so full screen ends to show it.
-function showError(code) {
-  state.error = code;
+function showErrorInForm(errorKey) {
+  state.errorKey = errorKey;
   if (state.fullscreen) setFullscreen(false);
   else render();
 }
@@ -258,52 +285,110 @@ function setView(view) {
   render();
 }
 
+async function showRide(view) {
+  setView(view);
+  drawPlan(view.plan);
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  const { route, departure, schedule } = view.plan;
+  view.rain = await fetchForecast(get)
+    .then((forecast) => rainOnRoute(route, { departure, eta: schedule.eta }, forecast))
+    .catch(() => ({ status: 'unavailable' }));
+  if (state.view === view) render();
+}
+
+function leaveForm() {
+  setPicking(null);
+  state.locating = { start: null, end: null };
+  state.errorKey = null;
+}
+
 async function plan() {
   const settings = readSettings();
   if (!settings) {
     $('details').open = true;
-    return showError('badSettings');
+    return showErrorInForm('badSettings');
   }
   const { start, end } = state.places;
-  if (!start || !end) return showError('needPlaces');
+  if (!start || !end) return showErrorInForm('needPlaces');
   saveSettings(storage, settings);
   state.history = addSearch(state.history, { start, end, settings });
   saveHistory(storage, state.history);
 
   const abort = new AbortController();
-  setPicking(null);
-  state.locating = { start: null, end: null };
-  state.error = null;
+  leaveForm();
   routeLayer.clearLayers();
-  setView({ status: 'planning', abort });
+  setView(VIEW.planning(abort));
   let next;
   try {
     const { spots } = await parking.catch(() => { throw Object.assign(new Error('parking'), { code: 'parkingFailed' }); });
     const request = { ...settings, start, end, departure: state.departure ?? Date.now() };
-    next = { status: 'ready', plan: await planRide(request, { router, parking: spots, signal: abort.signal }), rain: null, editing: false };
+    next = VIEW.ready(await planRide(request, { router, parking: spots, signal: abort.signal }));
   } catch (error) {
     if (!error.code || error.name === 'AbortError') console.error(error);
     if (abort.signal.aborted) return;
-    setView({ status: 'idle' });
-    showError(typeof error.code === 'string' ? error.code : 'server');
+    setView(VIEW.idle());
+    showErrorInForm(typeof error.code === 'string' ? error.code : 'server');
     return;
   }
   if (abort.signal.aborted) return;
-  setView(next);
-  drawPlan(next.plan);
-  window.scrollTo({ top: 0, behavior: 'smooth' });
-  next.rain = await fetchForecast(get)
-    .then((forecast) => rainOnRoute(next.plan.route, { departure: next.plan.departure, eta: next.plan.schedule.eta }, forecast))
-    .catch(() => ({ status: 'unavailable' }));
-  if (state.view === next) render();
+  await showRide(next);
 }
 
-function runAgain({ start, end, settings }) {
+function fillForm({ start, end }, settings) {
   fillSettings(settings);
-  setDeparture(null);
+  setDeparture(NOW);
   setPlace('start', start);
   setPlace('end', end);
+}
+
+function runAgain(search) {
+  fillForm(search, search.settings);
   plan();
+}
+
+function openSaved({ id, trip }) {
+  fillForm(trip, trip);
+  leaveForm();
+  showRide(VIEW.ready(planAt(trip, Date.now()), id));
+}
+
+const shownSaved = () => state.saved.find((s) => s.id === state.view.savedId);
+
+function reloadTrips() {
+  state.history = loadHistory(storage);
+  state.saved = loadSaved(storage) ?? state.saved;
+}
+
+function keepRide() {
+  const { view } = state;
+  view.savedId = saveRoute(storage, view.plan, Date.now());
+  view.storeErrorKey = view.savedId === null ? 'saveFailed' : null;
+  reloadTrips();
+  renderTrips();
+  $('[name=status]:checked')?.focus({ preventScroll: true });
+}
+
+function relabel(changes) {
+  const { view } = state;
+  const labels = view.unsavedNotes === null ? changes : { notes: view.unsavedNotes, ...changes };
+  const stored = updateRoute(storage, view.savedId, labels);
+  reloadTrips();
+  const failed = !stored && shownSaved() !== undefined;
+  view.unsavedNotes = failed ? labels.notes ?? null : null;
+  view.storeErrorKey = failed ? 'saveFailed' : null;
+  renderTrips();
+}
+
+function removeSaved({ id, trip }) {
+  if (!window.confirm(t('confirmDelete', { trip: tripName(trip) }))) return;
+  const deleted = deleteRoute(storage, id);
+  if (!deleted && !form.hidden) return showErrorInForm('deleteFailed');
+  reloadTrips();
+  if (!deleted) state.view.storeErrorKey = 'deleteFailed';
+  if (deleted && state.view.savedId && state.view.unsavedNotes !== null) relabel({});
+  else renderTrips();
+  const next = form.hidden ? $('#save') : $('#saved li button') ?? $('#plan');
+  next.focus({ preventScroll: true });
 }
 
 const duration = (min) => {
@@ -317,8 +402,8 @@ function rainBanner(rain) {
   if (rain.status === 'unavailable') return el('div', { className: 'rain', textContent: t('rainUnavailable') });
   const times = { start: clock(rain.start), end: clock(rain.end) };
   if (rain.status === 'outside') return el('div', { className: 'rain', textContent: t('outside', times) });
-  const banner = el('div', { className: rain.status === 'rain' ? 'rain wet' : 'rain' }, el('b', { textContent: t(rain.status) }));
-  if (rain.areas.length > 0) banner.append(el('ul', {}, ...rain.areas.map((a) => el('li', { textContent: `${a.name}: ${a.forecast}` }))));
+  const banner = el('div', { className: rain.status === 'rain' ? 'rain wet' : 'rain' }, el('b', { textContent: t(rain.status === 'dry' && rain.partial ? 'dryPartly' : rain.status) }));
+  if (rain.areas.length > 0) banner.append(el('ul', {}, ...rain.areas.map((a) => el('li', { textContent: `${a.name}: ${t.forecast(a.forecast)}` }))));
   banner.append(el('small', { textContent: t('period', times) }));
   return banner;
 }
@@ -355,7 +440,7 @@ function timeline(plan) {
       });
       return entry(i + 1, 'stop', name,
         line(t('arriveDepart', { arrive: clock(stop.arrive), depart: clock(stop.depart) })),
-        line(t('stopMeta', { type: spot.type.replace('_RACKS', ' racks'), racks: spot.racks, shelter: t(spot.sheltered ? 'sheltered' : 'unsheltered'), detour: Math.round(stop.detour) })),
+        line(t('stopMeta', { type: t.rackType(spot.type), racks: spot.racks, shelter: t(spot.sheltered ? 'sheltered' : 'unsheltered'), detour: Math.round(stop.detour) })),
         stop.gapTooLong && line(t('gapLong', { n: intervalMin }), 'warn'));
     }),
     entry('B', 'end', el('b', { textContent: plan.end.name }), line(t('arrive', { time: clock(schedule.eta) })),
@@ -370,14 +455,9 @@ function download(plan, extension) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
-function resultSections({ plan, rain, editing }) {
+function overviewSections({ plan, rain, editing }) {
   const { schedule, route } = plan;
   const stat = (label, value) => el('div', {}, el('dt', { textContent: t(label) }), el('dd', { textContent: value }));
-  const exportButton = (extension) => {
-    const button = el('button', { type: 'button', textContent: `${t('export')} ${extension.toUpperCase()}` });
-    button.addEventListener('click', () => download(plan, extension));
-    return button;
-  };
   const edit = el('button', { type: 'button', id: 'edit', textContent: t('edit') });
   edit.addEventListener('click', () => {
     state.view.editing = true;
@@ -385,15 +465,25 @@ function resultSections({ plan, rain, editing }) {
     inputs.start.focus();
   });
   const trip = el('div', { className: 'trip' }, el('div', {},
-    el('b', { textContent: `${plan.start.name} → ${plan.end.name}` }),
+    el('b', { textContent: tripName(plan) }),
     el('small', { textContent: `${modeName(plan.mode)} · ${plan.speedKmh} km/h` })), edit);
-  const noStops = schedule.finalGapTooLong ? 'noParking' : 'noStops';
   return [
     editing ? '' : trip,
     el('dl', { className: 'stats' },
-      stat('distance', `${(route.length / 1000).toFixed(1)} km`), stat('riding', duration(schedule.ridingMin)),
+      stat('distance', `${km(route)} km`), stat('riding', duration(schedule.ridingMin)),
       stat('total', duration(schedule.totalMin)), stat('eta', clock(schedule.eta))),
     rainBanner(rain),
+  ];
+}
+
+function detailSections(plan) {
+  const exportButton = (extension) => {
+    const button = el('button', { type: 'button', textContent: `${t('export')} ${extension.toUpperCase()}` });
+    button.addEventListener('click', () => download(plan, extension));
+    return button;
+  };
+  const noStops = plan.schedule.finalGapTooLong ? 'noParking' : 'noStops';
+  return [
     ...surfaceSection(plan.surface),
     el('h2', { textContent: t('stops') }),
     plan.stops.length === 0 ? el('p', { className: 'note', textContent: t(noStops) }) : '',
@@ -405,13 +495,57 @@ function resultSections({ plan, rain, editing }) {
 }
 
 const modeName = (mode) => t(`mode${mode.toUpperCase()}`);
+const statusName = (status) => t(`status${status[0].toUpperCase()}${status.slice(1)}`);
+const tripName = ({ start, end }) => `${start.name} → ${end.name}`;
+const km = (route) => (route.length / 1000).toFixed(1);
+
+function savedSections() {
+  return [
+    el('h2', { textContent: t('saved') }),
+    el('ul', {}, ...state.saved.map((saved) => {
+      const { trip, status, notes, savedAt } = saved;
+      const open = el('button', { type: 'button' },
+        el('b', { textContent: tripName(trip) }),
+        el('span', { className: `status ${status}`, textContent: statusName(status) }),
+        el('small', { textContent: t('savedMeta', { mode: modeName(trip.mode), km: km(trip.route), day: longDay(savedAt, state.language) }) }),
+        notes.trim() ? el('span', { className: 'note', textContent: notes }) : '');
+      open.addEventListener('click', () => openSaved(saved));
+      const remove = el('button', { type: 'button', className: 'delete', textContent: t('deleteSaved') });
+      remove.setAttribute('aria-label', t('deleteTrip', { trip: tripName(trip) }));
+      remove.addEventListener('click', () => removeSaved(saved));
+      return el('li', {}, open, remove);
+    })),
+    el('p', { className: 'note', textContent: t('savedHere') }),
+  ];
+}
+
+function renderLabels() {
+  const saved = shownSaved();
+  $('#save').hidden = Boolean(saved);
+  $('#labels').hidden = !saved;
+  const { storeErrorKey, unsavedNotes } = state.view;
+  $('#save-error').hidden = !storeErrorKey;
+  $('#save-error').textContent = storeErrorKey ? t(storeErrorKey) : '';
+  if (!saved) return;
+  for (const radio of $$('[name=status]')) radio.checked = radio.value === saved.status;
+  const notes = unsavedNotes ?? saved.notes;
+  if ($('#notes').value !== notes) $('#notes').value = notes;
+}
+
+function renderTrips() {
+  $('#saved').hidden = state.saved.length === 0;
+  $('#saved').replaceChildren(...savedSections());
+  $('#history').hidden = state.history.length === 0;
+  $('#history').replaceChildren(...historySections());
+  renderLabels();
+}
 
 function historySections() {
   return [
     el('h2', { textContent: t('history') }),
     el('ul', {}, ...state.history.map((search) => {
       const button = el('button', { type: 'button' },
-        el('b', { textContent: `${search.start.name} → ${search.end.name}` }),
+        el('b', { textContent: tripName(search) }),
         el('small', { textContent: t('historyMeta', { ...search.settings, mode: modeName(search.settings.mode) }) }));
       button.addEventListener('click', () => runAgain(search));
       return el('li', {}, button);
@@ -430,19 +564,20 @@ function render() {
   }
   for (const node of $$('[data-placeholder]')) node.placeholder = t(node.dataset.placeholder);
   describeSettings();
+  describePicking();
   const button = $('#plan');
   button.disabled = view.status === 'planning';
   button.textContent = t(view.status === 'planning' ? 'planning' : 'plan');
-  $('#error').textContent = state.error ? t(state.error) : '';
-  $('#error').hidden = !state.error;
+  $('#error').textContent = state.errorKey ? t(state.errorKey) : '';
+  $('#error').hidden = !state.errorKey;
   form.hidden = view.status === 'ready' && !view.editing;
-  $('#history').hidden = state.history.length === 0;
-  $('#history').replaceChildren(...historySections());
   const fullscreen = $('#fullscreen');
   fullscreen.title = t(state.fullscreen ? 'exitFullscreen' : 'fullscreen');
   fullscreen.setAttribute('aria-label', fullscreen.title);
   $('#result').hidden = view.status !== 'ready';
-  $('#result').replaceChildren(...(view.status === 'ready' ? resultSections(view) : []));
+  $('#overview').replaceChildren(...(view.status === 'ready' ? overviewSections(view) : []));
+  $('#details').replaceChildren(...(view.status === 'ready' ? detailSections(view.plan) : []));
+  renderTrips();
 }
 
 setUpSearch('start');
@@ -460,25 +595,31 @@ $('#swap').addEventListener('click', () => {
 $('#language').addEventListener('click', () => {
   state.language = state.language === 'zh' ? 'en' : 'zh';
   t = translator(state.language);
-  try {
-    storage.setItem('cycling-planner-language', state.language);
-  } catch {
-    // The choice then lasts until the page is closed.
-  }
+  storage.setItem(LANGUAGE_KEY, state.language);
   render();
   showParkingInfo();
 });
-form.elements.departure.addEventListener('change', (event) => {
-  setDeparture(event.target.value ? fromInput(event.target.value) : null);
+$('#save').addEventListener('click', keepRide);
+$('#delete').addEventListener('click', () => removeSaved(shownSaved()));
+$('#notes').addEventListener('input', ({ target }) => relabel({ notes: target.value }));
+$('#labels .modes').addEventListener('click', (event) => {
+  const isSecondClickOnSave = event.detail > 1;
+  if (isSecondClickOnSave) event.preventDefault();
 });
-$('#now').addEventListener('click', () => setDeparture(null));
+for (const radio of $$('[name=status]')) {
+  radio.addEventListener('change', () => relabel({ status: radio.value }));
+}
+form.elements.departure.addEventListener('change', (event) => {
+  setDeparture(event.target.value ? fromInput(event.target.value) : NOW);
+});
+$('#now').addEventListener('click', () => setDeparture(NOW));
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && state.fullscreen) setFullscreen(false);
 });
 form.addEventListener('input', describeSettings);
 window.addEventListener('storage', () => {
-  state.history = loadHistory(storage);
-  render();
+  reloadTrips();
+  renderTrips();
 });
 form.addEventListener('submit', (event) => {
   event.preventDefault();

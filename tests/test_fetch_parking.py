@@ -16,8 +16,6 @@ def record(lat, lon, name="Rack"):
 
 
 class FakeDataMall:
-    """Answers like DataMall: records in a radius, 500 at a time, with the radius capped."""
-
     def __init__(self, records, cap_km=99, honours_skip=True):
         self.records, self.cap, self.honours_skip = records, cap_km, honours_skip
 
@@ -31,12 +29,12 @@ class FakeDataMall:
 def scatter(n, km=6):
     rng = random.Random(1)
     d = km / fp.KM_PER_DEG
-    return [record(fp.PROBE[0] + rng.uniform(-d, d), fp.PROBE[1] + rng.uniform(-d, d), f"R{i}") for i in range(n)]
+    return [record(fp.RACK_DENSE_PROBE[0] + rng.uniform(-d, d), fp.RACK_DENSE_PROBE[1] + rng.uniform(-d, d), f"R{i}") for i in range(n)]
 
 
 class GridTest(unittest.TestCase):
     def test_every_point_in_singapore_is_inside_a_circle(self):
-        centres = fp.grid(2)
+        centres = fp.circle_centres_covering_singapore(2)
         for i in range(33):
             for j in range(51):
                 lat, lon = 1.16 + i * 0.01, 103.60 + j * 0.01
@@ -45,14 +43,14 @@ class GridTest(unittest.TestCase):
 
 class DataMallTest(unittest.TestCase):
     def test_reads_past_the_500_record_page(self):
-        self.assertEqual(len(fp.datamall_spots(*fp.PROBE, 99, FakeDataMall(scatter(1200)))), 1200)
+        self.assertEqual(len(fp.datamall_spots(*fp.RACK_DENSE_PROBE, 99, FakeDataMall(scatter(1200)))), 1200)
 
     def test_picks_the_radius_the_server_really_honours(self):
-        self.assertEqual(fp.usable_radius(FakeDataMall(scatter(3000))), 5)
-        self.assertEqual(fp.usable_radius(FakeDataMall(scatter(3000), cap_km=1)), 1)
+        self.assertEqual(fp.largest_honoured_radius(FakeDataMall(scatter(3000))), 5)
+        self.assertEqual(fp.largest_honoured_radius(FakeDataMall(scatter(3000), cap_km=1)), 1)
 
     def test_shrinks_the_radius_when_paging_does_not_work(self):
-        self.assertEqual(fp.usable_radius(FakeDataMall(scatter(3000), honours_skip=False)), 2)
+        self.assertEqual(fp.largest_honoured_radius(FakeDataMall(scatter(3000), honours_skip=False)), 2)
 
 
 class HttpTest(unittest.TestCase):
@@ -86,8 +84,12 @@ class CollectTest(unittest.TestCase):
     def test_falls_back_without_a_key_or_when_datamall_fails(self):
         def broken(key):
             raise ValueError("bad")
+
+        def without_coordinates(key):
+            return [fp.row(None, None, "A", "Racks", 5, "N")]
         self.assertIn("data.gov.sg", fp.collect(None, broken, self.static)[0])
         self.assertIn("data.gov.sg", fp.collect("k", broken, self.static)[0])
+        self.assertIn("data.gov.sg", fp.collect("k", without_coordinates, self.static)[0])
 
 
 class SaveTest(unittest.TestCase):
@@ -96,15 +98,31 @@ class SaveTest(unittest.TestCase):
     def test_rewrites_only_when_the_spots_change(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "p.json"
-            self.assertTrue(fp.save("x", self.rows, path, "2027-01-01"))
+            self.assertTrue(fp.save_if_changed("x", self.rows, path, "2027-01-01"))
             before = path.read_text()
-            self.assertFalse(fp.save("x", self.rows, path, "2027-02-01"))
+            self.assertFalse(fp.save_if_changed("x", self.rows, path, "2027-02-01"))
             self.assertEqual(path.read_text(), before)
             self.assertEqual(json.loads(before)["rows"][0], self.rows[0])
 
     def test_refuses_a_suspiciously_small_answer(self):
         with tempfile.TemporaryDirectory() as d, self.assertRaises(SystemExit):
-            fp.save("x", self.rows[:10], Path(d) / "p.json")
+            fp.save_if_changed("x", self.rows[:10], Path(d) / "p.json")
+
+
+    def test_refuses_an_answer_that_lost_a_large_share_of_the_spots(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "p.json"
+            fp.save_if_changed("x", self.rows, path)
+            with self.assertRaises(SystemExit):
+                fp.save_if_changed("x", self.rows[:800], path)
+            self.assertEqual(len(json.loads(path.read_text())["rows"]), 1000)
+            self.assertTrue(fp.save_if_changed("x", self.rows[:950], path))
+            self.assertTrue(fp.save_if_changed("better source", self.rows[:400], path))
+
+
+class RowTest(unittest.TestCase):
+    def test_a_record_without_text_is_kept(self):
+        self.assertEqual(fp.row(1.3, 103.8, None, None, None, None), [1.3, 103.8, "Bicycle parking", "", 0, False])
 
 
 class StaticTest(unittest.TestCase):

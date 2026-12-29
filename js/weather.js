@@ -29,5 +29,6 @@ export function rainOnRoute(route, { departure, eta }, { start, end, areas }) {
     passed.add(areas.reduce((best, a) => (away(a) < away(best) ? a : best)));
   }
   const wet = [...passed].filter((a) => WET.test(a.forecast)).map(({ name, forecast }) => ({ name, forecast }));
-  return { status: wet.length > 0 ? 'rain' : 'dry', areas: wet, start, end };
+  if (wet.length === 0 && [...passed].some((a) => a.forecast === '')) return { status: 'unavailable' };
+  return { status: wet.length > 0 ? 'rain' : 'dry', partial: departure < start || eta > end, areas: wet, start, end };
 }

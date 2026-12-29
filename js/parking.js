@@ -5,7 +5,6 @@ export async function loadParking(fetch) {
   return { source, updated, spots: rows.map((row) => Object.fromEntries(fields.map((field, i) => [field, row[i]]))) };
 }
 
-// Matches the cron line in .github/workflows/refresh-parking.yml, which runs in UTC.
 const REFRESH_DAY_UTC = 1;
 const REFRESH_HOUR_UTC = 18;
 

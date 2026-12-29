@@ -8,6 +8,7 @@ https://th2552.github.io/cycling-planner/
 - Adds bicycle parking stops at the interval you choose, and warns when a leg is longer.
 - Shows the NEA rain forecast for areas on the route.
 - Exports GPX and KML for Google My Maps.
+- Saves routes in the browser, with a state (New or Verified) and notes. They stay on that device, and Safari may clear them after 7 days without a visit.
 - Shows the map full screen, and repeats any of your last three searches with one tap.
 
 **Run:** `npm run serve`, then open http://localhost:8080. There is no build step.
@@ -26,6 +27,7 @@ https://th2552.github.io/cycling-planner/
 - 按设定的间隔安排自行车停车点，某一段超时会提醒。
 - 显示路线经过区域的 NEA 降雨预报。
 - 导出 GPX 和 KML，可导入 Google My Maps。
+- 在浏览器中保存路线，可标注状态（新路线或已验证）和备注。只存于该设备，Safari 可能在 7 天未访问后清除。
 - 地图可全屏显示，最近三次搜索可一键重跑。
 
 **运行：** 执行 `npm run serve`，打开 http://localhost:8080。无需构建。

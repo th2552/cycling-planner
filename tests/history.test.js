@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addSearch, loadHistory, saveHistory } from '../js/history.js';
 import { DEFAULTS } from '../js/settings.js';
+import { bestEffortStorage } from '../js/storage.js';
 
 const place = (name, lon = 103.8) => ({ name, lat: 1.3, lon });
 const search = (from, to, settings = {}) => ({ start: place(from, 103.7), end: place(to, 103.9), settings: { ...DEFAULTS, ...settings } });
@@ -41,7 +42,7 @@ test('damaged entries are dropped and the good ones stay', () => {
 });
 
 test('blocked, broken or missing storage gives an empty history', () => {
-  const blocked = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } };
+  const blocked = bestEffortStorage(() => { throw new Error('denied'); });
   saveHistory(blocked, []);
   for (const storage of [blocked, store(), store('{oops'), store('{"a":1}'), store('null')]) assert.deepEqual(loadHistory(storage), []);
 });

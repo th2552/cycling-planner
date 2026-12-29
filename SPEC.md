@@ -62,6 +62,7 @@ All modes:
 2. Walk along the route by riding time. For each interval:
    - target = last stop (or start) + X minutes.
    - Candidates = parking within the *max detour* of the route between ~50% X and the target. Pick the *latest* candidate before the target, so gaps stay ≤ X.
+   - If none, use an earlier spot when it brings the destination within X. No leg is then too long.
    - If none, look a short way past the target and flag "gap longer than X" on that stop.
    - Tie-break: equal distance → prefer the higher RackCount, then sheltered.
 3. Stop once the remaining ride to the destination is ≤ X.
@@ -132,6 +133,13 @@ Google Maps link export, via points, speed caps/legal-limit warnings, live bike 
 2. OSM tagging of LTA pedestrian-only paths and Singapore footways may be incomplete.
 3. DataMall max Dist and the grid call count.
 4. The rain forecast is per area and covers a 2-hour window, not an exact next-hour forecast.
+
+## 14. Saved routes
+Added on 2026-12-29.
+- A planned route can be saved in localStorage: its line, surface, stops and settings, not only the search.
+- State: New (at first) or Verified. Notes: free text. Both can be changed at any time.
+- Opening a saved route shows the same line without a route request. Times and the rain check start from now.
+- A saved route can be deleted, after a confirmation.
 
 ## References
 - LTA DataMall: https://datamall.lta.gov.sg/content/datamall/en/dynamic-data.html
