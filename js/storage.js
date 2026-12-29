@@ -8,7 +8,7 @@ export const bestEffortStorage = (reach) => {
     }
   };
   return {
-    keys: () => attempt((storage) => Object.keys(storage), []),
+    keys: () => attempt((storage) => Object.keys(storage), null),
     getItem: (key) => attempt((storage) => storage.getItem(key), null),
     setItem: (key, value) => attempt((storage) => { storage.setItem(key, value); return true; }, false),
     removeItem: (key) => attempt((storage) => { storage.removeItem(key); return true; }, false),

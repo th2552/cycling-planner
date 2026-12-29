@@ -240,6 +240,81 @@ const pinsVisible = (page) => page.evaluate(() => {
   await page.locator('#save').waitFor();
   check(!(await page.locator('#labels').isVisible()), 'a route deleted in another tab can be saved again here');
 
+  page = await open(browser, [west]);
+  await saveRide(page);
+  await page.locator('#notes').pressSequentially('Old');
+  const tabB = await page.context().newPage();
+  await tabB.goto(args.url);
+  await tabB.locator('#saved li button').first().click();
+  await tabB.locator('#notes').press('End');
+  await tabB.locator('#notes').pressSequentially(' and gate');
+  await page.waitForTimeout(300);
+  await page.locator('#notes').press('End');
+  await page.keyboard.type('!');
+  check(await page.locator('#notes').inputValue() === 'Old and gate!', 'typing in one tab keeps the note written in another');
+
+  const breakStorage = (page, method) => page.evaluate((m) => {
+    window.original = Storage.prototype[m];
+    Storage.prototype[m] = () => { throw new Error('QuotaExceededError'); };
+  }, method);
+  page = await open(browser, [west]);
+  await saveRide(page);
+  await page.locator('#edit').click();
+  await page.locator('#plan').click();
+  await page.locator('#save').click();
+  await breakStorage(page, 'setItem');
+  await page.locator('#notes').pressSequentially('gate');
+  await page.locator('#language').click();
+  await page.locator('.modes label:has([value=verified])').click();
+  check(await page.locator('#notes').inputValue() === 'gate' && await page.locator('#save-error').isVisible() && await page.locator('[name=status][value=new]').isChecked(), 'a note that could not be stored stays on screen with its error');
+  await page.locator('#edit').click();
+  await page.evaluate(() => { Storage.prototype.setItem = window.original; });
+  page.once('dialog', (d) => d.accept());
+  await page.locator('#saved li .delete').last().click();
+  const notesStored = await page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes('saved:')).map((k) => JSON.parse(localStorage[k]).notes));
+  check(notesStored.join() === 'gate' && !(await page.locator('#save-error').isVisible()), 'deleting another route to make space stores the waiting note');
+
+  page = await open(browser, [west]);
+  await saveRide(page);
+  await page.evaluate(() => Object.defineProperty(window, 'localStorage', { get() { throw new Error('denied'); } }));
+  await page.locator('#notes').pressSequentially('gate', { timeout: 3000 }).catch(() => {});
+  check(await page.locator('#notes').inputValue() === 'gate' && await page.locator('#save-error').isVisible(), 'a note typed after storage is blocked stays on screen with an error');
+
+  page = await open(browser, [west]);
+  await saveRide(page);
+  await page.reload();
+  await breakStorage(page, 'removeItem');
+  page.once('dialog', (d) => d.accept());
+  await page.locator('#saved li .delete').click();
+  check(/Not deleted/.test(await page.locator('#error').textContent()), 'a delete that fails in the list says so');
+
+  page = await open(browser, [west]);
+  await rerun(page);
+  await page.locator('#save').waitFor();
+  await page.evaluate(() => { crypto.randomUUID = undefined; });
+  await page.locator('#save').focus();
+  await page.keyboard.press('Enter');
+  check(await page.locator('#labels').isVisible(), 'saving works without a secure connection');
+  check(await page.evaluate(() => document.activeElement.name === 'status'), 'after saving, the keyboard is on the state');
+
+  page = await open(browser, [west]);
+  await saveRide(page);
+  await page.locator('.rain').waitFor();
+  await page.evaluate(() => {
+    window.rebuilt = 0;
+    new MutationObserver((changes) => { window.rebuilt += changes.length; }).observe(document.querySelector('#result'), { childList: true, subtree: true });
+  });
+  await page.locator('#notes').pressSequentially('gate');
+  check(await page.evaluate(() => window.rebuilt) === 0, 'typing a note does not rebuild the ride for screen readers');
+
+  page = await open(browser, [west]);
+  await rerun(page);
+  await page.locator('#save').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(800);
+  const box = await page.locator('#save').boundingBox();
+  await page.mouse.dblclick(box.x + box.width * 0.75, box.y + box.height - 3);
+  check(await page.locator('[name=status][value=new]').isChecked(), 'a double click on Save does not mark the route verified');
+
   const nasty = 'x'.repeat(300);
   page = await open(browser, [{ ...west, start: place('A very long starting place name in Boon Lay Way', 1.3386, 103.706) }], { language: 'zh-CN' });
   await saveRide(page);

@@ -32,7 +32,7 @@ const NOW = null;
 const VIEW = {
   idle: () => ({ status: 'idle' }),
   planning: (abort) => ({ status: 'planning', abort }),
-  ready: (plan, savedId = null) => ({ status: 'ready', plan, savedId, rain: null, editing: false }),
+  ready: (plan, savedId = null) => ({ status: 'ready', plan, savedId, unsavedNotes: null, storeErrorKey: null, rain: null, editing: false }),
 };
 
 const state = {
@@ -43,8 +43,7 @@ const state = {
   locating: { start: null, end: null },
   fullscreen: false,
   history: loadHistory(storage),
-  saved: loadSaved(storage),
-  saveFailed: false,
+  saved: loadSaved(storage) ?? [],
   view: VIEW.idle(),
   errorKey: null,
 };
@@ -283,7 +282,6 @@ function showErrorInForm(errorKey) {
 function setView(view) {
   if (state.view.status === 'planning') state.view.abort.abort();
   state.view = view;
-  state.saveFailed = false;
   render();
 }
 
@@ -356,27 +354,41 @@ function openSaved({ id, trip }) {
 
 const shownSaved = () => state.saved.find((s) => s.id === state.view.savedId);
 
-function showStored(stored) {
-  state.saved = loadSaved(storage);
-  state.saveFailed = !stored;
-  render();
+function reloadTrips() {
+  state.history = loadHistory(storage);
+  state.saved = loadSaved(storage) ?? state.saved;
 }
 
 function keepRide() {
-  state.view.savedId = saveRoute(storage, state.view.plan, Date.now());
-  showStored(state.view.savedId !== null);
+  const { view } = state;
+  view.savedId = saveRoute(storage, view.plan, Date.now());
+  view.storeErrorKey = view.savedId === null ? 'saveFailed' : null;
+  reloadTrips();
+  renderTrips();
+  $('[name=status]:checked')?.focus({ preventScroll: true });
 }
 
 function relabel(changes) {
-  const stored = updateRoute(storage, state.view.savedId, changes);
-  state.saved = loadSaved(storage);
-  state.saveFailed = !stored && shownSaved() !== undefined;
-  render();
+  const { view } = state;
+  const labels = view.unsavedNotes === null ? changes : { notes: view.unsavedNotes, ...changes };
+  const stored = updateRoute(storage, view.savedId, labels);
+  reloadTrips();
+  const failed = !stored && shownSaved() !== undefined;
+  view.unsavedNotes = failed ? labels.notes ?? null : null;
+  view.storeErrorKey = failed ? 'saveFailed' : null;
+  renderTrips();
 }
 
 function removeSaved({ id, trip }) {
   if (!window.confirm(t('confirmDelete', { trip: tripName(trip) }))) return;
-  showStored(deleteRoute(storage, id));
+  const deleted = deleteRoute(storage, id);
+  if (!deleted && !form.hidden) return showErrorInForm('deleteFailed');
+  reloadTrips();
+  if (!deleted) state.view.storeErrorKey = 'deleteFailed';
+  if (deleted && state.view.savedId && state.view.unsavedNotes !== null) relabel({});
+  else renderTrips();
+  const next = form.hidden ? $('#save') : $('#saved li button') ?? $('#plan');
+  next.focus({ preventScroll: true });
 }
 
 const duration = (min) => {
@@ -511,12 +523,21 @@ function renderLabels() {
   const saved = shownSaved();
   $('#save').hidden = Boolean(saved);
   $('#labels').hidden = !saved;
-  $('#save-error').hidden = !state.saveFailed;
-  $('#save-error').textContent = state.saveFailed ? t('saveFailed') : '';
+  const { storeErrorKey, unsavedNotes } = state.view;
+  $('#save-error').hidden = !storeErrorKey;
+  $('#save-error').textContent = storeErrorKey ? t(storeErrorKey) : '';
   if (!saved) return;
   for (const radio of $$('[name=status]')) radio.checked = radio.value === saved.status;
-  const notes = $('#notes');
-  if (document.activeElement !== notes) notes.value = saved.notes;
+  const notes = unsavedNotes ?? saved.notes;
+  if ($('#notes').value !== notes) $('#notes').value = notes;
+}
+
+function renderTrips() {
+  $('#saved').hidden = state.saved.length === 0;
+  $('#saved').replaceChildren(...savedSections());
+  $('#history').hidden = state.history.length === 0;
+  $('#history').replaceChildren(...historySections());
+  renderLabels();
 }
 
 function historySections() {
@@ -550,17 +571,13 @@ function render() {
   $('#error').textContent = state.errorKey ? t(state.errorKey) : '';
   $('#error').hidden = !state.errorKey;
   form.hidden = view.status === 'ready' && !view.editing;
-  $('#saved').hidden = state.saved.length === 0;
-  $('#saved').replaceChildren(...savedSections());
-  $('#history').hidden = state.history.length === 0;
-  $('#history').replaceChildren(...historySections());
   const fullscreen = $('#fullscreen');
   fullscreen.title = t(state.fullscreen ? 'exitFullscreen' : 'fullscreen');
   fullscreen.setAttribute('aria-label', fullscreen.title);
   $('#result').hidden = view.status !== 'ready';
   $('#overview').replaceChildren(...(view.status === 'ready' ? overviewSections(view) : []));
   $('#details').replaceChildren(...(view.status === 'ready' ? detailSections(view.plan) : []));
-  renderLabels();
+  renderTrips();
 }
 
 setUpSearch('start');
@@ -585,6 +602,10 @@ $('#language').addEventListener('click', () => {
 $('#save').addEventListener('click', keepRide);
 $('#delete').addEventListener('click', () => removeSaved(shownSaved()));
 $('#notes').addEventListener('input', ({ target }) => relabel({ notes: target.value }));
+$('#labels .modes').addEventListener('click', (event) => {
+  const isSecondClickOnSave = event.detail > 1;
+  if (isSecondClickOnSave) event.preventDefault();
+});
 for (const radio of $$('[name=status]')) {
   radio.addEventListener('change', () => relabel({ status: radio.value }));
 }
@@ -597,9 +618,8 @@ document.addEventListener('keydown', (event) => {
 });
 form.addEventListener('input', describeSettings);
 window.addEventListener('storage', () => {
-  state.history = loadHistory(storage);
-  state.saved = loadSaved(storage);
-  render();
+  reloadTrips();
+  renderTrips();
 });
 form.addEventListener('submit', (event) => {
   event.preventDefault();
