@@ -2,7 +2,7 @@ import * as L from '../vendor/leaflet/leaflet.js';
 import { translator } from './i18n.js';
 import { bestEffortStorage } from './storage.js';
 import { LIMITS, loadSettings, saveSettings } from './settings.js';
-import { createRouter, KINDS } from './routing.js';
+import { createRouter, KINDS, RouteError } from './routing.js';
 import { addSearch, loadHistory, saveHistory } from './history.js';
 import { loadParking, nextRefresh } from './parking.js';
 import { planRide } from './planner.js';
@@ -13,6 +13,7 @@ import { clock, day, fromInput, longDay } from './time.js';
 
 const SINGAPORE = [[1.2, 103.6], [1.48, 104.05]];
 const SEARCH_DELAY_MS = 300;
+const DOUBLE_TAP_MS = 300;
 const COLOURS = { cycle: '#0a7d4b', foot: '#e0a100', service: '#7b6fd0', road: '#d2452f', steps: '#7a3b1d' };
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -48,7 +49,12 @@ let t = translator(state.language);
 
 const form = $('#form');
 const inputs = { start: $('#start'), end: $('#end') };
-const router = createRouter({ fetch: get, loadProfile: async (mode) => (await get(`profiles/mode-${mode}.brf`)).text() });
+async function loadProfile(mode) {
+  const response = await get(`profiles/mode-${mode}.brf`);
+  if (!response.ok) throw new RouteError('server', `profile ${response.status}`);
+  return response.text();
+}
+const router = createRouter({ fetch: get, loadProfile });
 const parking = loadParking(get);
 parking.catch(() => {});
 const stations = get('data/stations.json').then((response) => response.json()).catch(() => []);
@@ -56,7 +62,7 @@ const stations = get('data/stations.json').then((response) => response.json()).c
 const map = L.map('map', { zoomControl: false }).fitBounds(SINGAPORE);
 L.control.zoom({ position: 'topright' }).addTo(map);
 L.tileLayer('https://www.onemap.gov.sg/maps/tiles/Default/{z}/{x}/{y}.png', {
-  minZoom: 11, maxZoom: 19, detectRetina: true,
+  minZoom: 10, maxZoom: 19, detectRetina: true,
   attribution: '<img src="https://www.onemap.gov.sg/web-assets/images/logo/om_logo.png" alt=""/> <a href="https://www.onemap.gov.sg/" target="_blank" rel="noopener">OneMap</a> &copy; contributors | <a href="https://www.sla.gov.sg/" target="_blank" rel="noopener">Singapore Land Authority</a> | Routes: BRouter, search: Photon, &copy; OpenStreetMap contributors',
 }).addTo(map);
 const FullscreenButton = L.Control.extend({
@@ -115,23 +121,37 @@ function setPlace(which, place) {
   else if (place) map.setView([place.lat, place.lon], 16);
 }
 
+const describePicking = () => {
+  if (state.picking) $('#pick-hint span').textContent = t('pickHint', { which: t(state.picking) });
+};
+
 function setPicking(which) {
   state.picking = which;
   document.body.classList.toggle('picking', which !== null);
   $('#pick-hint').hidden = which === null;
   if (which) {
-    $('#pick-hint span').textContent = t('pickHint', { which: t(which) });
+    describePicking();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 }
 
 const pinned = (label, lat, lon) => ({ name: `${t(label)} (${lat.toFixed(5)}, ${lon.toFixed(5)})`, lat, lon });
 
-map.on('click', ({ latlng }) => {
+function placeOnMap(latlng) {
   const which = state.picking ?? Object.keys(state.places).find((w) => state.places[w] === null);
   if (!which) return;
   setPicking(null);
   setPlace(which, pinned('droppedPin', latlng.lat, latlng.lng));
+}
+
+let pendingTap = null;
+map.on('click', ({ latlng }) => {
+  const isDoubleTap = pendingTap !== null;
+  clearTimeout(pendingTap);
+  pendingTap = isDoubleTap ? null : setTimeout(() => {
+    pendingTap = null;
+    placeOnMap(latlng);
+  }, DOUBLE_TAP_MS);
 });
 
 function locate(which) {
@@ -186,13 +206,19 @@ function setUpSearch(which) {
     }
   };
 
-  input.addEventListener('input', () => {
+  const searchSoon = () => {
     close();
-    state.places[which] = null;
-    drawPlaces();
     const text = input.value.trim();
-    if (text.length >= 2) timer = setTimeout(search, SEARCH_DELAY_MS, text);
+    if (state.places[which] === null && text.length >= 2) timer = setTimeout(search, SEARCH_DELAY_MS, text);
+  };
+
+  input.addEventListener('input', () => {
+    state.places[which] = null;
+    state.locating[which] = null;
+    drawPlaces();
+    searchSoon();
   });
+  input.addEventListener('focus', searchSoon);
   input.addEventListener('blur', close);
   input.addEventListener('keydown', (event) => {
     const options = $$('[role=option]', list);
@@ -226,6 +252,9 @@ function readSettings() {
     settings[key] = value;
     ok &&= valid;
   }
+  const validDeparture = !Number.isNaN(state.departure);
+  form.elements.departure.setAttribute('aria-invalid', String(!validDeparture));
+  ok &&= validDeparture;
   return ok ? settings : null;
 }
 
@@ -313,8 +342,8 @@ function rainBanner(rain) {
   if (rain.status === 'unavailable') return el('div', { className: 'rain', textContent: t('rainUnavailable') });
   const times = { start: clock(rain.start), end: clock(rain.end) };
   if (rain.status === 'outside') return el('div', { className: 'rain', textContent: t('outside', times) });
-  const banner = el('div', { className: rain.status === 'rain' ? 'rain wet' : 'rain' }, el('b', { textContent: t(rain.status) }));
-  if (rain.areas.length > 0) banner.append(el('ul', {}, ...rain.areas.map((a) => el('li', { textContent: `${a.name}: ${a.forecast}` }))));
+  const banner = el('div', { className: rain.status === 'rain' ? 'rain wet' : 'rain' }, el('b', { textContent: t(rain.status === 'dry' && rain.partial ? 'dryPartly' : rain.status) }));
+  if (rain.areas.length > 0) banner.append(el('ul', {}, ...rain.areas.map((a) => el('li', { textContent: `${a.name}: ${t.forecast(a.forecast)}` }))));
   banner.append(el('small', { textContent: t('period', times) }));
   return banner;
 }
@@ -351,7 +380,7 @@ function timeline(plan) {
       });
       return entry(i + 1, 'stop', name,
         line(t('arriveDepart', { arrive: clock(stop.arrive), depart: clock(stop.depart) })),
-        line(t('stopMeta', { type: spot.type.replace('_RACKS', ' racks'), racks: spot.racks, shelter: t(spot.sheltered ? 'sheltered' : 'unsheltered'), detour: Math.round(stop.detour) })),
+        line(t('stopMeta', { type: t.rackType(spot.type), racks: spot.racks, shelter: t(spot.sheltered ? 'sheltered' : 'unsheltered'), detour: Math.round(stop.detour) })),
         stop.gapTooLong && line(t('gapLong', { n: intervalMin }), 'warn'));
     }),
     entry('B', 'end', el('b', { textContent: plan.end.name }), line(t('arrive', { time: clock(schedule.eta) })),
@@ -426,6 +455,7 @@ function render() {
   }
   for (const node of $$('[data-placeholder]')) node.placeholder = t(node.dataset.placeholder);
   describeSettings();
+  describePicking();
   const button = $('#plan');
   button.disabled = view.status === 'planning';
   button.textContent = t(view.status === 'planning' ? 'planning' : 'plan');

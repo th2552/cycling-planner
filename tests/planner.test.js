@@ -95,3 +95,31 @@ test('a finished plan survives when the improving request fails, but an abort st
   assert.deepEqual(chosen(await planRide(longRide(9000), deps(new RouteError('busy', '')))), [['P3950', true], ['P6900', false]]);
   await assert.rejects(planRide(longRide(9000), deps(new DOMException('stop', 'AbortError'))), { name: 'AbortError' });
 });
+
+const cutOff = (unreachable, describe) => ({
+  route: async (waypoints) => {
+    const i = waypoints.findIndex(([lon]) => unreachable.includes(`P${Math.round((lon - 103.8) / M)}`));
+    if (i !== -1) throw describe(i);
+    return line(waypoints);
+  },
+});
+const named = (i) => new RouteError('noRoute', '', i);
+
+test('a spot that cannot be reached is replaced by another one', async () => {
+  const plan = await planRide(longRide(7000), { router: cutOff(['P3900'], named), parking: [3000, 3900].map(rackAt) });
+  assert.deepEqual(chosen(plan), [['P3000', false]]);
+});
+
+test('the direct route survives when no stop can be reached or the culprit is unknown', async () => {
+  const parking = [3000, 3900].map(rackAt);
+  for (const router of [cutOff(['P3000', 'P3900'], named), cutOff(['P3900'], () => new RouteError('noRoute', ''))]) {
+    const plan = await planRide(longRide(7000), { router, parking });
+    assert.deepEqual(plan.stops, []);
+    assert.equal(plan.schedule.finalGapTooLong, true);
+  }
+});
+
+test('a start or end without a route is still an error', async () => {
+  const router = { route: async () => { throw named(0); } };
+  await assert.rejects(planRide(longRide(7000), { router, parking: [] }), { code: 'noRoute' });
+});

@@ -1,6 +1,8 @@
 import { buildSchedule, findCandidates, matchStopsInRidingOrder, placeStops } from './stops.js';
 import { breakdown } from './routing.js';
 
+const REACHABILITY_ATTEMPTS = 5;
+
 const at = ({ lon, lat }) => [lon, lat];
 const warnings = ({ schedule }) => schedule.stops.filter((s) => s.gapTooLong).length + Number(schedule.finalGapTooLong);
 
@@ -24,7 +26,7 @@ export async function planRide(request, { router, parking, signal }) {
   const base = await router.route([at(start), at(end)], mode, { signal });
   const metresPerInterval = (speedKmh * 1000 * intervalMin) / 60;
   const candidates = findCandidates(base, parking, maxDetourM);
-  const place = (reach) => placeStops(base.length, reach, candidates);
+  const place = (reach, usable) => placeStops(base.length, reach, usable);
 
   async function ride({ stops: chosen }) {
     const spots = chosen.map((s) => s.spot);
@@ -37,12 +39,29 @@ export async function planRide(request, { router, parking, signal }) {
     return { route, schedule, stops: schedule.stops.map((times, i) => ({ ...times, spot: spots[i], detour: chosen[i].detour })) };
   }
 
-  const placed = place(metresPerInterval);
-  let best = await ride(placed);
+  async function rideReachableStops() {
+    let usable = candidates;
+    for (let attempt = 0; attempt < REACHABILITY_ATTEMPTS; attempt++) {
+      const placed = place(metresPerInterval, usable);
+      try {
+        return { placed, usable, best: await ride(placed) };
+      } catch (error) {
+        if (error.code !== 'noRoute' || placed.stops.length === 0) throw error;
+        const unreachable = placed.stops[error.waypoint - 1]?.spot;
+        if (!unreachable) break;
+        usable = usable.filter((c) => c.spot !== unreachable);
+      }
+    }
+    const none = { stops: [] };
+    return { placed: none, usable: [], best: await ride(none) };
+  }
+
+  const { placed, usable, ...first } = await rideReachableStops();
+  let { best } = first;
   const excess = largestUnplannedExcess(straightLineLegs(placed.stops, base.length), riddenLegs(best), metresPerInterval);
   if (excess > 0 && excess < metresPerInterval) {
     try {
-      const second = await ride(place(metresPerInterval - excess));
+      const second = await ride(place(metresPerInterval - excess, usable));
       if (warnings(second) < warnings(best)) best = second;
     } catch (error) {
       if (error.name === 'AbortError') throw error;

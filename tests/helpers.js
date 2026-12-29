@@ -8,7 +8,7 @@ export function brouterResponse(points, segments, trackLength) {
         'track-length': String(trackLength ?? segments.reduce((sum, s) => sum + s.distance, 0)),
         messages: [
           ['Longitude', 'Latitude', 'Elevation', 'Distance', 'CostPerKm', 'ElevCost', 'TurnCost', 'NodeCost', 'InitialCost', 'WayTags', 'NodeTags', 'Time', 'Energy'],
-          ...segments.map((s) => [micro(points[s.end][0]), micro(points[s.end][1]), '10', String(s.distance), '1000', '0', '0', '0', '0', s.tags, '', '0', '0']),
+          ...segments.map((s) => [micro(points[s.end][0]), micro(points[s.end][1]), '10', String(s.distance), '1000', '0', '0', '0', '0', s.tags, s.nodeTags ?? '', '0', '0']),
         ],
       },
       geometry: { type: 'LineString', coordinates: points.map((p) => [...p, 10]) },

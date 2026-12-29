@@ -84,8 +84,12 @@ class CollectTest(unittest.TestCase):
     def test_falls_back_without_a_key_or_when_datamall_fails(self):
         def broken(key):
             raise ValueError("bad")
+
+        def without_coordinates(key):
+            return [fp.row(None, None, "A", "Racks", 5, "N")]
         self.assertIn("data.gov.sg", fp.collect(None, broken, self.static)[0])
         self.assertIn("data.gov.sg", fp.collect("k", broken, self.static)[0])
+        self.assertIn("data.gov.sg", fp.collect("k", without_coordinates, self.static)[0])
 
 
 class SaveTest(unittest.TestCase):
@@ -103,6 +107,22 @@ class SaveTest(unittest.TestCase):
     def test_refuses_a_suspiciously_small_answer(self):
         with tempfile.TemporaryDirectory() as d, self.assertRaises(SystemExit):
             fp.save_if_changed("x", self.rows[:10], Path(d) / "p.json")
+
+
+    def test_refuses_an_answer_that_lost_a_large_share_of_the_spots(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "p.json"
+            fp.save_if_changed("x", self.rows, path)
+            with self.assertRaises(SystemExit):
+                fp.save_if_changed("x", self.rows[:800], path)
+            self.assertEqual(len(json.loads(path.read_text())["rows"]), 1000)
+            self.assertTrue(fp.save_if_changed("x", self.rows[:950], path))
+            self.assertTrue(fp.save_if_changed("better source", self.rows[:400], path))
+
+
+class RowTest(unittest.TestCase):
+    def test_a_record_without_text_is_kept(self):
+        self.assertEqual(fp.row(1.3, 103.8, None, None, None, None), [1.3, 103.8, "Bicycle parking", "", 0, False])
 
 
 class StaticTest(unittest.TestCase):

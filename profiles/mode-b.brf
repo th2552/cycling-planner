@@ -13,10 +13,11 @@ assign isexpressway = highway=motorway|motorway_link
 assign istunnelroad = and tunnel=yes highway=trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential
 assign bikeallowed = bicycle=yes|permissive|designated
 assign bikeforbidden = or bicycle=no|dismount|private|use_sidepath and access=no|private not bikeallowed
-assign iscyclepath = or highway=cycleway or bicycle=designated route_bicycle_lcn=yes
 assign isroad = highway=trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential
 assign isfootway = highway=footway|path|pedestrian|track|bridleway
 assign isconnector = highway=service|living_street
+assign iscyclepath = or highway=cycleway and or isroad or isfootway isconnector or bicycle=designated route_bicycle_lcn=yes
+assign wrongway = if oneway:bicycle=no then false else if reversedirection=yes then or oneway=yes|true|1 junction=roundabout else oneway=-1
 assign iscrossing = or footway=crossing cycleway=crossing
 
 assign turncost = 0
@@ -26,6 +27,7 @@ assign initialcost = 0
 assign costfactor =
   if or isexpressway or istunnelroad bikeforbidden then 10000
   else if isroad then 10000
+  else if and isconnector wrongway then 10000
   else if highway=steps then 40
   else if iscyclepath then 1.0
   else if isfootway then 1.0

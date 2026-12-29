@@ -41,15 +41,18 @@ export function placeStops(length, metresPerInterval, candidates) {
   while (legWithDetours({ along: length, detour: 0 }) > metresPerInterval) {
     const ahead = candidates.filter((c) => c.along > from.along && c.along < length);
     const inTime = ahead.filter((c) => legWithDetours(c) <= metresPerInterval && legWithDetours(c) >= metresPerInterval * EARLIEST_SHARE);
+    const early = ahead.filter((c) => legWithDetours(c) < metresPerInterval * EARLIEST_SHARE);
+    const reachingTheEnd = early.filter((c) => c.detour + length - c.along <= metresPerInterval);
+    const useful = inTime.length > 0 ? inTime : reachingTheEnd;
     let next;
-    if (inTime.length > 0) {
-      const latest = Math.max(...inTime.map((c) => c.along));
-      next = inTime.filter((c) => c.along >= latest - SAME_PLACE_M).sort(better)[0];
+    if (useful.length > 0) {
+      const latest = Math.max(...useful.map((c) => c.along));
+      next = useful.filter((c) => c.along >= latest - SAME_PLACE_M).sort(better)[0];
     } else {
       next = ahead.filter((c) => legWithDetours(c) > metresPerInterval).sort((a, b) => legWithDetours(a) - legWithDetours(b))[0];
     }
     if (!next) return { stops, finalGapTooLong: true };
-    stops.push({ ...next, gapTooLong: inTime.length === 0 });
+    stops.push({ ...next, gapTooLong: useful.length === 0 });
     from = next;
   }
   return { stops, finalGapTooLong: false };

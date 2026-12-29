@@ -10,12 +10,12 @@ const TEXT = {
     distance: 'Distance', riding: 'Riding', total: 'Total', eta: 'Arrive',
     surface: 'What you ride on', cycle: 'Cycleway / PCN', foot: 'Footway', service: 'Service road', road: 'Road', steps: 'Steps',
     crossings: '{n} mapped road crossings', stops: 'Parking stops', noStops: 'The ride fits in one interval, so no stop is needed.',
-    noParking: 'No parking was found near the route.',
-    stopMeta: '{type} · {racks} spaces · {shelter} · {detour} m from route', sheltered: 'sheltered', unsheltered: 'not sheltered',
+    noParking: 'No parking near the route can be reached in time for a stop.',
+    stopMeta: '{type} · {racks} spaces · {shelter} · {detour} m off the direct route', sheltered: 'sheltered', unsheltered: 'not sheltered',
     arriveDepart: 'Arrive {arrive}, leave {depart}', gapLong: 'More than {n} min since the last stop',
     finalLong: 'The last leg takes more than {n} min', leave: 'Leave {time}', arrive: 'Arrive {time}',
     export: 'Export', exportHint: 'In Google My Maps, create a map and import the file. It then appears in the Google Maps app under Saved → Maps.',
-    rain: 'Rain forecast on your route', dry: 'No rain forecast on your route', period: 'NEA forecast for {start} to {end}',
+    rain: 'Rain forecast on your route', dry: 'No rain forecast on your route', dryPartly: 'No rain forecast, but only part of the ride is covered', period: 'NEA forecast for {start} to {end}',
     outside: 'The forecast only covers {start} to {end}, so there is no rain check for this ride.',
     rainUnavailable: 'Rain check unavailable', noResults: 'No place found', searchFailed: 'Search is unavailable. Pick the place on the map instead.',
     needPlaces: 'Choose a start and an end first.', badSettings: 'Check the highlighted settings.', geoFailed: 'Your location is unavailable. Allow location access, or search instead.',
@@ -35,12 +35,12 @@ const TEXT = {
     distance: '距离', riding: '骑行', total: '总时间', eta: '到达',
     surface: '路面构成', cycle: '骑行道 / PCN', foot: '人行道', service: '内部道路', road: '马路', steps: '楼梯',
     crossings: '{n} 处已标注的过街', stops: '停车点', noStops: '全程不超过一个间隔，无需停车。',
-    noParking: '路线附近没有找到停车点。',
-    stopMeta: '{type} · {racks} 个车位 · {shelter} · 距路线 {detour} 米', sheltered: '有遮盖', unsheltered: '无遮盖',
+    noParking: '路线附近没有能按间隔骑到的停车点。',
+    stopMeta: '{type} · {racks} 个车位 · {shelter} · 距直达路线 {detour} 米', sheltered: '有遮盖', unsheltered: '无遮盖',
     arriveDepart: '{arrive} 到，{depart} 走', gapLong: '距上一站超过 {n} 分钟',
     finalLong: '最后一段超过 {n} 分钟', leave: '{time} 出发', arrive: '{time} 到达',
     export: '导出', exportHint: '在 Google My Maps 中新建地图并导入文件，之后可在 Google 地图应用的“已保存 → 地图”中查看。',
-    rain: '路线上预报有雨', dry: '路线上预报无雨', period: 'NEA 预报时段 {start} 至 {end}',
+    rain: '路线上预报有雨', dry: '路线上预报无雨', dryPartly: '预报无雨，但只覆盖部分行程', period: 'NEA 预报时段 {start} 至 {end}',
     outside: '预报只覆盖 {start} 至 {end}，无法检查本次骑行的降雨。',
     rainUnavailable: '暂时无法检查降雨', noResults: '没有找到地点', searchFailed: '搜索暂不可用，请在地图上选点。',
     needPlaces: '请先选择起点和终点。', badSettings: '请检查标红的设置。', geoFailed: '无法获取当前位置。请允许定位，或改用搜索。',
@@ -51,5 +51,22 @@ const TEXT = {
   },
 };
 
-export const translator = (language) => (key, values = {}) =>
-  TEXT[language][key].replace(/\{(\w+)\}/g, (_, name) => values[name]);
+const RAIN_ZH = {
+  'Light Rain': '小雨', 'Moderate Rain': '中雨', 'Heavy Rain': '大雨',
+  'Light Showers': '小阵雨', 'Passing Showers': '短暂阵雨', Showers: '阵雨', 'Heavy Showers': '强阵雨',
+  'Thundery Showers': '雷阵雨', 'Heavy Thundery Showers': '强雷阵雨', 'Heavy Thundery Showers with Gusty Winds': '强雷阵雨伴阵风',
+};
+
+function rackType(language, type) {
+  if (type === 'Yellow Box') return language === 'zh' ? '黄色停车框' : type;
+  const owner = type.replace(/_?RACKS$/i, '');
+  return `${owner} ${language === 'zh' ? '停车架' : 'racks'}`.trim();
+}
+
+export function translator(language) {
+  const text = (key, values = {}) => TEXT[language][key].replace(/\{(\w+)\}/g, (_, name) => values[name]);
+  return Object.assign(text, {
+    rackType: (type) => rackType(language, type),
+    forecast: (forecast) => (language === 'zh' && RAIN_ZH[forecast]) || forecast,
+  });
+}

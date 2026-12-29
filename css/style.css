@@ -63,7 +63,7 @@ summary small { display: block; color: var(--muted); padding-left: 17px; }
 .trip b { display: block; font-size: .9375rem; font-weight: 600; line-height: 1.3; }
 .trip small { color: var(--muted); }
 
-.stats { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 8px; margin: 16px 0 0; }
+.stats { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 12px; margin: 16px 0 0; }
 .stats dt { font-size: .8125rem; color: var(--muted); }
 .stats dd { margin: 0; font-size: 1.125rem; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rain { margin-top: 16px; padding: 10px 12px; border-radius: 10px; background: var(--wash); font-size: .9375rem; }

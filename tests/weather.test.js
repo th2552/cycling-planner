@@ -42,3 +42,15 @@ test('a failed or malformed answer is an error the caller can show', async () =>
   await assert.rejects(fetchForecast(async () => jsonReply('', 429)));
   await assert.rejects(fetchForecast(async () => jsonReply({ code: 0, data: {} })));
 });
+
+test('a ride that outlasts the forecast says so', async () => {
+  const forecast = await load({ West: 'Cloudy', Mid: 'Cloudy', East: 'Cloudy' });
+  assert.equal(rainOnRoute(route, ride, forecast).partial, false);
+  assert.equal(rainOnRoute(route, { ...ride, eta: forecast.end + 60000 }, forecast).partial, true);
+  assert.equal(rainOnRoute(route, { ...ride, departure: forecast.start - 60000 }, forecast).partial, true);
+});
+
+test('an area without a forecast is not called dry, and does not hide rain elsewhere', async () => {
+  assert.equal(rainOnRoute(route, ride, await load({ West: 'Cloudy' })).status, 'unavailable');
+  assert.equal(rainOnRoute(route, ride, await load({ West: 'Showers' })).status, 'rain');
+});

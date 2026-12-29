@@ -80,3 +80,10 @@ test('total time is riding time plus a break per stop, and long legs are flagged
   assert.deepEqual(s.stops.map((x) => x.gapTooLong), [false, true]);
   assert.equal(s.finalGapTooLong, false);
 });
+
+test('an early spot is used when it brings the destination within reach', () => {
+  const plan = placeStops(7000, 5000, [at(1000), at(2400), at(5600)]);
+  assert.deepEqual(alongs(plan), [2400]);
+  assert.equal(plan.stops[0].gapTooLong, false);
+  assert.equal(plan.finalGapTooLong, false);
+});

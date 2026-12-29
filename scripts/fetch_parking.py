@@ -23,6 +23,7 @@ RADII_KM = (5, 3, 2, 1, 0.5)
 DATAMALL_PAGE_LIMIT = 500
 PAUSE_S = 0.05
 MIN_SPOTS = 300
+MIN_SHARE_KEPT = 0.9
 FIELDS = ["lat", "lon", "name", "type", "racks", "sheltered"]
 
 
@@ -75,7 +76,7 @@ def largest_honoured_radius(get):
 
 
 def row(lat, lon, name, kind, racks, sheltered):
-    return [round(float(lat), 6), round(float(lon), 6), name.strip(), kind.strip(), int(float(racks or 0)), sheltered in ("Y", "Yes")]
+    return [round(float(lat), 6), round(float(lon), 6), (name or "Bicycle parking").strip(), (kind or "").strip(), int(float(racks or 0)), sheltered in ("Y", "Yes")]
 
 
 def dedupe(rows):
@@ -120,7 +121,7 @@ def collect(key, datamall=from_datamall, static=from_static):
     if key:
         try:
             return "LTA DataMall", dedupe(datamall(key))
-        except (OSError, http.client.HTTPException, ValueError, KeyError) as e:
+        except (OSError, http.client.HTTPException, ValueError, TypeError, KeyError) as e:
             print(f"::warning::DataMall failed ({type(e).__name__}: {e}). Using the data.gov.sg file.")
     else:
         print("::warning::LTA_DATAMALL_KEY is not set. Using the data.gov.sg file.")
@@ -128,9 +129,10 @@ def collect(key, datamall=from_datamall, static=from_static):
 
 
 def save_if_changed(source, rows, path=OUTPUT, today=None):
-    if len(rows) < MIN_SPOTS:
-        sys.exit(f"Only {len(rows)} spots found. Keeping the existing file.")
     old = json.loads(path.read_text()) if path.exists() else {}
+    expected = MIN_SHARE_KEPT * len(old["rows"]) if old.get("source") == source else 0
+    if len(rows) < max(MIN_SPOTS, expected):
+        sys.exit(f"Only {len(rows)} spots found. Keeping the existing file.")
     if old.get("rows") == rows:
         print("No change")
         return False

@@ -14,15 +14,18 @@ function violated(length, step, candidates, plan) {
   for (const stop of plan.stops) {
     const gap = (c) => from.detour + c.along - from.along + c.detour;
     const inWindow = candidates.filter((c) => c.along > from.along && gap(c) >= step / 2 && gap(c) <= step);
+    const early = candidates.filter((c) => c.along > from.along && c.along < length && gap(c) < step / 2 && c.detour + length - c.along <= step);
     if (!(stop.along > from.along && stop.along < length)) return 'stops move forward and lie before the destination';
     if (!candidates.some((c) => c.spot === stop.spot)) return 'every stop is a real parking spot';
     if (gap(stop) > step && !stop.gapTooLong) return 'a gap longer than the interval is flagged';
-    if (stop.gapTooLong && inWindow.length > 0) return 'a gap is flagged only when no spot was in time';
+    if (stop.gapTooLong && inWindow.length + early.length > 0) return 'a gap is flagged only when no spot was in time';
+    if (gap(stop) < step / 2 && (inWindow.length > 0 || !early.some((c) => c.spot === stop.spot))) return 'an early stop is made only when it brings the destination within reach';
     if (!stop.gapTooLong && inWindow.some((c) => c.along > stop.along + SAME_PLACE_M)) return 'the latest spot in time is chosen';
     if (from.detour + length - from.along <= step) return 'no stop is added once the destination is in reach';
     from = stop;
   }
   if ((from.detour + length - from.along > step) !== plan.finalGapTooLong) return 'the last leg is flagged exactly when it is too long';
+  if (plan.finalGapTooLong && candidates.some((c) => c.along > from.along && c.along < length && from.detour + c.along - from.along + c.detour <= step && c.detour + length - c.along <= step)) return 'a long last leg is accepted only when no spot splits it';
   return null;
 }
 
@@ -67,16 +70,18 @@ if (result.property) {
   console.log(`FAIL ${describe(result)}`);
   process.exit(1);
 }
-console.log(`PASS all 7 properties hold in ${result.cases} cases`);
+console.log(`PASS all 9 properties hold in ${result.cases} cases`);
 
 if (process.argv.includes('--mutants')) {
   const mutants = [
     ['ignore the detour in the gap', 'from.detour + (c.along - from.along) + c.detour', 'c.along - from.along'],
-    ['never flag a long gap', 'gapTooLong: inTime.length === 0', 'gapTooLong: false'],
-    ['always flag', 'gapTooLong: inTime.length === 0', 'gapTooLong: true'],
-    ['pick the earliest spot', 'Math.max(...inTime.map', 'Math.min(...inTime.map'],
+    ['never flag a long gap', 'gapTooLong: useful.length === 0', 'gapTooLong: false'],
+    ['always flag', 'gapTooLong: useful.length === 0', 'gapTooLong: true'],
+    ['pick the earliest spot', 'Math.max(...useful.map', 'Math.min(...useful.map'],
     ['stop one interval too early', '> metresPerInterval) {\n    const ahead', '> metresPerInterval * 1.5) {\n    const ahead'],
     ['allow stops past the destination check', '> metresPerInterval) {\n    const ahead', '> metresPerInterval * 0.5) {\n    const ahead'],
+    ['never use an early spot', 'inTime.length > 0 ? inTime : reachingTheEnd', 'inTime'],
+    ['use any early spot', 'inTime.length > 0 ? inTime : reachingTheEnd', 'inTime.length > 0 ? inTime : early'],
     ['hide a long last leg', 'finalGapTooLong: true', 'finalGapTooLong: false'],
   ];
   let survived = 0;

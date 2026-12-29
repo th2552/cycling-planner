@@ -62,6 +62,7 @@ All modes:
 2. Walk along the route by riding time. For each interval:
    - target = last stop (or start) + X minutes.
    - Candidates = parking within the *max detour* of the route between ~50% X and the target. Pick the *latest* candidate before the target, so gaps stay ≤ X.
+   - If none, use an earlier spot when it brings the destination within X. No leg is then too long.
    - If none, look a short way past the target and flag "gap longer than X" on that stop.
    - Tie-break: equal distance → prefer the higher RackCount, then sheltered.
 3. Stop once the remaining ride to the destination is ≤ X.
