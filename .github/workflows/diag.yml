@@ -1,0 +1,17 @@
+name: Diagnose search
+on:
+  push:
+    branches: [claude/project-thread-2atadq]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - run: npm i --no-save playwright && npx playwright install chromium-headless-shell
+      - run: for m in c b a; do node diag/run.cjs out/$m $m; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: out, path: out }
