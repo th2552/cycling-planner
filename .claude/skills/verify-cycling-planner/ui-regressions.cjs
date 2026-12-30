@@ -140,6 +140,107 @@ const pinsVisible = (page) => page.evaluate(() => {
   await page.waitForTimeout(700);
   check(await page.locator('#start-list [role=option]').first().isVisible(), 'search results come back when the field is tapped again');
 
+  const answerLocation = (page, answer) => page.evaluate((a) => {
+    navigator.geolocation.getCurrentPosition = (done, fail) => {
+      if (a.coords) setTimeout(done, 500, a);
+      else if (a.code) setTimeout(fail, 500, a);
+    };
+  }, answer);
+  const tapLocate = (page) => page.locator('[data-which=start] [data-act=locate]').tap();
+  const startNote = (page) => page.locator('[data-which=start] .place-note');
+  const inView = (page, selector) => page.evaluate((s) => {
+    const r = document.querySelector(s).getBoundingClientRect();
+    return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight;
+  }, selector);
+  const small = { width: 380, height: 600 };
+
+  page = await open(browser);
+  await page.setViewportSize(small);
+  await answerLocation(page, { code: 1 });
+  await tapLocate(page);
+  check(/Finding your location/.test(await startNote(page).textContent()), 'the app says that it is finding the location');
+  await page.waitForTimeout(800);
+  check(/Location access is off/.test(await startNote(page).textContent()) && await inView(page, '[data-which=start] .place-note'), 'a refused location is explained where the rider tapped');
+  await page.locator('#language').click();
+  check(/定位未获允许/.test(await startNote(page).textContent()), 'the location message follows the language');
+  await answerLocation(page, { coords: { latitude: 1.4, longitude: 103.8, accuracy: 8 } });
+  await tapLocate(page);
+  await page.waitForTimeout(800);
+  check(/^当前位置/.test(await page.locator('#start').inputValue()) && await startNote(page).textContent() === '', 'a location found on a second try clears the message');
+
+  page = await open(browser, [west]);
+  await rerun(page);
+  await page.locator('#edit').click();
+  await answerLocation(page, {});
+  await tapLocate(page);
+  await page.locator('#plan').click();
+  check(/Wait for your location/.test(await page.locator('#error').textContent()), 'planning while the location is awaited does not use the old start');
+
+  const fields = async (page) => [await page.locator('#start').inputValue(), await page.locator('#end').inputValue()].join(' > ');
+  const found = { coords: { latitude: 1.4, longitude: 103.8, accuracy: 3200 } };
+  const filled = async (answer) => {
+    const page = await open(browser, [west]);
+    await rerun(page);
+    await page.locator('#edit').click();
+    await answerLocation(page, answer);
+    await tapLocate(page);
+    return page;
+  };
+
+  page = await filled(found);
+  await page.locator('#swap').click();
+  await page.waitForTimeout(800);
+  check(/^Lakeside > My location/.test(await fields(page)) && /3200 m/.test(await page.locator('[data-which=end] .place-note').textContent()), 'a swap takes the awaited location along');
+  await page.locator('#swap').click();
+  check(/^My location.* > Lakeside$/.test(await fields(page)) && /3200 m/.test(await startNote(page).textContent()), 'a swap takes the accuracy warning along');
+
+  page = await filled({ code: 1 });
+  await page.waitForTimeout(800);
+  check(await fields(page) === 'Boon Lay > Lakeside', 'a refused location leaves the chosen start alone');
+
+  page = await filled(found);
+  await page.locator('[data-which=start] [data-act=pick]').click();
+  await page.waitForTimeout(800);
+  check(await fields(page) === 'Boon Lay > Lakeside', 'picking on the map cancels the awaited location');
+
+  page = await open(browser);
+  await answerLocation(page, { coords: { latitude: 1.4, longitude: 103.8, accuracy: 8 } });
+  await tapLocate(page);
+  await page.locator('#map').click({ position: { x: 190, y: 150 } });
+  await page.waitForTimeout(800);
+  check(/^My location.* > Dropped pin/.test(await fields(page)), 'a map tap while the start is located sets the end');
+
+  page = await open(browser);
+  await answerLocation(page, { code: 1 });
+  await tapLocate(page);
+  await page.locator('#fullscreen').click();
+  await page.waitForTimeout(800);
+  check(await onTop(page, '[data-which=start] .place-note'), 'a refused location can be read after full screen');
+
+  page = await open(browser);
+  await page.setViewportSize(small);
+  await answerLocation(page, { code: 1 });
+  await tapLocate(page);
+  await page.locator('[data-which=end] [data-act=locate]').tap();
+  await page.waitForTimeout(800);
+  check(await inView(page, '[data-which=end] .place-note') && await onTop(page, '[data-which=end] .place-note'), 'a refused location at the end is scrolled into view');
+
+  page = await open(browser, [west]);
+  await page.evaluate(() => {
+    navigator.geolocation.getCurrentPosition = (done) => setTimeout(done, 2500, { coords: { latitude: 1.4, longitude: 103.8, accuracy: 8 } });
+  });
+  await rerun(page);
+  await tapLocate(page);
+  await page.locator('#result .stats').waitFor();
+  await page.waitForTimeout(2600);
+  check(await fields(page) === 'Boon Lay > Lakeside', 'a late location does not change the ride on screen');
+
+  page = await open(browser);
+  await page.setViewportSize(small);
+  await page.locator('#plan').click();
+  await page.waitForTimeout(300);
+  check(await inView(page, '#error'), 'an error below the Plan button is scrolled into view');
+
   page = await open(browser, [west]);
   await page.context().setOffline(true);
   await page.context().route(/mode-.*brf/, (r) => r.abort('internetdisconnected'));

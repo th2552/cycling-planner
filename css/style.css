@@ -26,6 +26,11 @@ h2 { font-size: 1rem; margin: 24px 0 8px; }
 .place label { padding-left: 12px; font-size: .8125rem; color: var(--muted); white-space: nowrap; }
 .place input { min-width: 0; width: 100%; height: 46px; border: 0; background: none; padding: 0 4px 0 8px; outline: 0; text-overflow: ellipsis; }
 .place input::-webkit-search-cancel-button { display: none; }
+.place-note { grid-column: 1 / -1; margin: 0; padding: 0 12px 10px; color: var(--muted); font-size: .875rem; }
+.place-note, #error { scroll-margin: 44dvh 0 12px; }
+.place-note:empty { display: none; }
+.locating [data-act=locate] { color: var(--brand); animation: pulse 1s ease-in-out infinite alternate; }
+@keyframes pulse { to { opacity: .3; } }
 .icon { width: 40px; height: 44px; padding: 10px; border: 0; background: none; color: var(--muted); }
 .icon:hover { color: var(--brand); }
 .icon svg { display: block; width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
