@@ -8,6 +8,7 @@ import { deleteRoute, loadSaved, saveRoute, updateRoute } from './saved.js';
 import { loadParking, nextRefresh } from './parking.js';
 import { planAt, planRide } from './planner.js';
 import { fetchForecast, rainOnRoute } from './weather.js';
+import { findPosition } from './locate.js';
 import { matchStations, searchPlaces } from './geocode.js';
 import { fileName, toGpx, toKml } from './export.js';
 import { clock, day, fromInput, longDay } from './time.js';
@@ -29,6 +30,7 @@ const get = (url, options) => fetch(url, options);
 const storage = bestEffortStorage(() => localStorage);
 const LANGUAGE_KEY = 'cycling-planner-language';
 const NOW = null;
+const LOCATION_TEXT = { finding: 'locating', rough: 'locationRough', denied: 'locationDenied', unavailable: 'locationUnavailable' };
 const VIEW = {
   idle: () => ({ status: 'idle' }),
   planning: (abort) => ({ status: 'planning', abort }),
@@ -40,7 +42,7 @@ const state = {
   places: { start: null, end: null },
   departure: NOW,
   picking: null,
-  locating: { start: null, end: null },
+  location: { start: null, end: null },
   fullscreen: false,
   history: loadHistory(storage),
   saved: loadSaved(storage) ?? [],
@@ -115,7 +117,7 @@ function drawPlan(plan) {
 
 function setPlace(which, place) {
   state.places[which] = place;
-  state.locating[which] = null;
+  setLocation(which, null);
   inputs[which].value = place?.name ?? '';
   drawPlaces();
   const chosen = Object.values(state.places).filter(Boolean);
@@ -132,6 +134,7 @@ function setPicking(which) {
   document.body.classList.toggle('picking', which !== null);
   $('#pick-hint').hidden = which === null;
   if (which) {
+    setLocation(which, null);
     describePicking();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -140,7 +143,7 @@ function setPicking(which) {
 const pinned = (label, lat, lon) => ({ name: `${t(label)} (${lat.toFixed(5)}, ${lon.toFixed(5)})`, lat, lon });
 
 function placeOnMap(latlng) {
-  const which = state.picking ?? Object.keys(state.places).find((w) => state.places[w] === null);
+  const which = state.picking ?? Object.keys(state.places).find((w) => state.places[w] === null && !isLocating(w));
   if (!which) return;
   setPicking(null);
   setPlace(which, pinned('droppedPin', latlng.lat, latlng.lng));
@@ -156,14 +159,39 @@ map.on('click', ({ latlng }) => {
   }, DOUBLE_TAP_MS);
 });
 
-function locate(which) {
-  const request = {};
-  state.locating[which] = request;
-  navigator.geolocation.getCurrentPosition(
-    ({ coords }) => state.locating[which] === request && setPlace(which, pinned('myLocation', coords.latitude, coords.longitude)),
-    () => state.locating[which] === request && showErrorInForm('geoFailed'),
-    { enableHighAccuracy: true, timeout: 15000 },
-  );
+const isLocating = (which) => state.location[which]?.status === 'finding';
+
+function setLocation(which, location) {
+  state.location[which] = location;
+  renderLocation(which);
+}
+
+function renderLocation(which) {
+  const location = state.location[which];
+  const field = $(`.place[data-which=${which}]`);
+  field.classList.toggle('locating', isLocating(which));
+  const note = $('.place-note', field);
+  note.classList.toggle('warn', location !== null && !isLocating(which));
+  note.textContent = location ? t(LOCATION_TEXT[location.status], location) : '';
+}
+
+async function locate(which) {
+  const request = { status: 'finding' };
+  setPicking(null);
+  setLocation(which, request);
+  const found = await findPosition(navigator.geolocation);
+  const target = Object.keys(state.location).find((w) => state.location[w] === request);
+  if (!target) return;
+  if (found.status === 'found') {
+    setPlace(target, pinned('myLocation', found.lat, found.lon));
+    if (found.roughM) setLocation(target, { status: 'rough', metres: found.roughM });
+  } else {
+    setLocation(target, found);
+    if (state.fullscreen) setFullscreen(false);
+  }
+  state.errorKey = null;
+  render();
+  if (state.location[target]) $(`[data-which=${target}] .place-note`).scrollIntoView({ block: 'nearest' });
 }
 
 function setUpSearch(which) {
@@ -216,7 +244,7 @@ function setUpSearch(which) {
 
   input.addEventListener('input', () => {
     state.places[which] = null;
-    state.locating[which] = null;
+    setLocation(which, null);
     drawPlaces();
     searchSoon();
   });
@@ -277,6 +305,7 @@ function showErrorInForm(errorKey) {
   state.errorKey = errorKey;
   if (state.fullscreen) setFullscreen(false);
   else render();
+  $('#error').scrollIntoView({ block: 'nearest' });
 }
 
 function setView(view) {
@@ -286,6 +315,7 @@ function setView(view) {
 }
 
 async function showRide(view) {
+  state.location = { start: null, end: null };
   setView(view);
   drawPlan(view.plan);
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -298,7 +328,7 @@ async function showRide(view) {
 
 function leaveForm() {
   setPicking(null);
-  state.locating = { start: null, end: null };
+  state.location = { start: null, end: null };
   state.errorKey = null;
 }
 
@@ -308,6 +338,7 @@ async function plan() {
     $('details').open = true;
     return showErrorInForm('badSettings');
   }
+  if (Object.keys(state.location).some(isLocating)) return showErrorInForm('stillLocating');
   const { start, end } = state.places;
   if (!start || !end) return showErrorInForm('needPlaces');
   saveSettings(storage, settings);
@@ -565,6 +596,7 @@ function render() {
   for (const node of $$('[data-placeholder]')) node.placeholder = t(node.dataset.placeholder);
   describeSettings();
   describePicking();
+  for (const which of Object.keys(state.location)) renderLocation(which);
   const button = $('#plan');
   button.disabled = view.status === 'planning';
   button.textContent = t(view.status === 'planning' ? 'planning' : 'plan');
@@ -588,9 +620,13 @@ for (const button of $$('[data-act]')) {
 }
 $('#pick-hint button').addEventListener('click', () => setPicking(null));
 $('#swap').addEventListener('click', () => {
-  const { start, end } = state.places;
+  const { places, location } = state;
+  const [start, end] = [places.start, places.end];
+  const [startLocation, endLocation] = [location.start, location.end];
   setPlace('start', end);
   setPlace('end', start);
+  setLocation('start', endLocation);
+  setLocation('end', startLocation);
 });
 $('#language').addEventListener('click', () => {
   state.language = state.language === 'zh' ? 'en' : 'zh';

@@ -15,6 +15,7 @@ Type in `#start` or `#end`, then click `#start-list [role=option]`. Pick a mode 
 ## Gotchas
 
 - `#fullscreen` makes the map fill the page. It does not use the browser's Fullscreen API, which iPhone lacks for maps.
+- The location button reports under its own field, in `.place-note`: finding, refused, no signal, or off by a number of metres. Playwright needs `permissions: ['geolocation']` and `geolocation` in the context, or the location is refused.
 - A search joins `#history` when planning starts, so it can be repeated after a server error. Running it again uses the current time as departure.
 - Changing the text of a place clears the chosen place until an option is picked.
 - Stations come from `data/stations.json`. Other places come from Photon, which sometimes drops connections.
